@@ -25,7 +25,7 @@ The APK from this workflow is a debug build for testing. Before public distribut
 ## App identity
 - Name: RAVAN
 - Package: `com.ravan.assistant`
-- Version: 0.1.0 (starter)
+- Version: 0.6.0 (early access)
 
 ## Roadmap
 1. On-device wake-word engine with opt-in foreground service and battery tests.
