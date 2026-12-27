@@ -2,6 +2,8 @@ package com.ravan.assistant
 
 import android.Manifest
 import android.content.Intent
+import android.media.AudioManager
+import android.provider.ContactsContract
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -35,9 +37,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var recognizer: SpeechRecognizer? = null
     private var onText: ((String) -> Unit)? = null
     private var onStatus: ((String) -> Unit)? = null
+    private var pendingContactCommand: String? = null
 
     private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startListening() else onStatus?.invoke("Microphone permission denied. Allow it in phone Settings to use voice input.")
+    }
+
+    private val contactsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val pending = pendingContactCommand
+        pendingContactCommand = null
+        if (granted && pending != null) runCommand(pending) { answer -> onStatus?.invoke(answer) }
+        else onStatus?.invoke("Contacts permission denied. Message by contact name is unavailable.")
     }
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -186,6 +196,79 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             listOf("gmail", "जीमेल", "email", "ईमेल").any { it in q } -> {
                 openApp("com.google.android.gm", "Gmail", "https://mail.google.com", done)
+            }
+            listOf("volume up", "increase volume", "आवाज बढ़ा", "वॉल्यूम बढ़ा", "volume badhao", "awaaz badhao").any { it in q } -> {
+                val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                val reply = "Volume badha diya."; speak(reply); done(reply)
+            }
+            listOf("volume down", "decrease volume", "आवाज कम", "वॉल्यूम कम", "volume kam", "awaaz kam").any { it in q } -> {
+                val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                val reply = "Volume kam kar diya."; speak(reply); done(reply)
+            }
+            listOf("mute", "silent", "फोन साइलेंट", "मोबाइल साइलेंट", "phone silent", "silent mode").any { it in q } -> {
+                val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                if (android.os.Build.VERSION.SDK_INT >= 23 && !notificationManager.isNotificationPolicyAccessGranted) {
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                    val reply = "Silent mode ke liye Do Not Disturb access allow karo, phir command dobara bolo."
+                    speak(reply); done(reply)
+                } else {
+                    try {
+                        audio.ringerMode = AudioManager.RINGER_MODE_SILENT
+                        val reply = "Phone silent mode mein kar diya."; speak(reply); done(reply)
+                    } catch (_: SecurityException) {
+                        val reply = "Silent mode permission nahi mili. Settings mein Do Not Disturb access allow karo."
+                        speak(reply); done(reply)
+                    }
+                }
+            }
+            listOf("normal mode", "ringer on", "silent off", "रिंगर चालू", "साइलेंट बंद").any { it in q } -> {
+                val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                val reply = "Ringer normal mode mein kar diya."; speak(reply); done(reply)
+            }
+            Regex("(?i)(send|message|sms|मैसेज|संदेश)").containsMatchIn(raw) -> {
+                val nameMatch = Regex("(?i)(?:to|ko)\\s+(.+?)\\s+(?:say|bolo|message|कि|कहो)\\s+(.+)$").find(raw)
+                val numberMatch = Regex("(?:\\+?\\d[\\d -]{7,}\\d)").find(raw)
+                val bodyMatch = Regex("(?i)(?:say|bolo|message|कि|कहो)\\s+(.+)$").find(raw)
+                val body = bodyMatch?.groupValues?.get(1)?.trim()
+                if (body.isNullOrBlank()) {
+                    val reply = "Message ka text bhi bolo. Example: RAVAN, Abhishek ko message bhejo, bolo Hello."
+                    speak(reply); done(reply)
+                } else {
+                    val number = numberMatch?.value?.replace(Regex("[^+0-9]"), "")
+                    val contactName = nameMatch?.groupValues?.get(1)?.trim()
+                    val resolvedNumber = if (!number.isNullOrBlank()) number else if (!contactName.isNullOrBlank()) {
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                            pendingContactCommand = raw
+                            contactsPermission.launch(Manifest.permission.READ_CONTACTS)
+                            done("Contacts permission allow karo; phir RAVAN message draft banayega.")
+                            return
+                        }
+                        try {
+                            val uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(contactName))
+                            contentResolver.query(uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { cur ->
+                                if (cur.moveToFirst()) cur.getString(0) else null
+                            }
+                        } catch (_: Exception) { null }
+                    } else null
+                    if (resolvedNumber.isNullOrBlank()) {
+                        val reply = "Contact nahi mila. Contact name sahi bolo ya number ke saath command do."
+                        speak(reply); done(reply)
+                    } else {
+                        val sms = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$resolvedNumber")).apply {
+                            putExtra("sms_body", body)
+                        }
+                        try {
+                            startActivity(sms)
+                            val reply = "Message draft ready hai. SMS app mein check karke Send dabao."
+                            speak(reply); done(reply)
+                        } catch (_: Exception) {
+                            val reply = "SMS app nahi khul saki."; speak(reply); done(reply)
+                        }
+                    }
+                }
             }
             listOf("camera", "कैमरा", "कैमरा खोल").any { it in q } -> {
                 try {
