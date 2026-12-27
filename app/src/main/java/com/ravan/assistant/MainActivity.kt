@@ -255,15 +255,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
             }
-            listOf("call", "phone", "dial", "कॉल", "फोन लगाओ", "फोन करो", "कॉल करो", "मिलाओ").any { it in q } -> {
+            listOf("call", "dial", "कॉल", "फोन लगाओ", "फोन करो", "कॉल करो", "मिलाओ").any { it in q } -> {
                 val number = Regex("(?:\\+?\\d[\\d -]{7,}\\d)").find(raw)?.value?.replace(Regex("[^+0-9]"), "")
-                if (number.isNullOrBlank()) {
-                    val reply = "Call karne ke liye abhi number bolo, jaise: RAVAN call 9876543210. Main Phone dialer kholunga; call aap khud confirm karoge."
+                val contactName = if (number.isNullOrBlank()) {
+                    Regex("(?i)(?:call|dial|कॉल करो|फोन करो|मिलाओ)\\s+(.+)$").find(raw)?.groupValues?.get(1)?.trim()
+                } else null
+                val resolvedNumber = if (!number.isNullOrBlank()) number else if (!contactName.isNullOrBlank()) {
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                        pendingContactCommand = raw
+                        contactsPermission.launch(Manifest.permission.READ_CONTACTS)
+                        done("Contact se call karne ke liye Contacts permission allow karo.")
+                        return
+                    }
+                    try {
+                        val uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(contactName))
+                        contentResolver.query(uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { cur ->
+                            if (cur.moveToFirst()) cur.getString(0) else null
+                        }
+                    } catch (_: Exception) { null }
+                } else null
+                if (resolvedNumber.isNullOrBlank()) {
+                    val reply = "Contact ya number nahi mila. Bolo: RAVAN call 9876543210, ya contact ka naam bolo."
                     speak(reply); done(reply)
                 } else {
                     try {
-                        startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
-                        val reply = "Phone dialer khol diya. Number check karke call button aap dabao."
+                        startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$resolvedNumber")))
+                        val reply = "Phone dialer khol diya. Number check karke Call button aap dabao."
                         speak(reply); done(reply)
                     } catch (_: Exception) {
                         val reply = "Phone dialer nahi khul saka."; speak(reply); done(reply)
@@ -274,7 +291,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val nameMatch = Regex("(?i)(?:to|ko)\\s+(.+?)\\s+(?:say|bolo|message|कि|कहो)\\s+(.+)$").find(raw)
                 val numberMatch = Regex("(?:\\+?\\d[\\d -]{7,}\\d)").find(raw)
                 val bodyMatch = Regex("(?i)(?:say|bolo|kaho|कहो)\\s+(.+)$").find(raw) ?: Regex("(?i)message\\s+(?:bhejo\\s+)?(.+)$").find(raw)
-                val body = bodyMatch?.groupValues?.get(1)?.trim()
+                val body = bodyMatch?.groupValues?.get(1)?.trim()?.replace(Regex("(?i)^bhejo\\s+"), "")
                 if (body.isNullOrBlank()) {
                     val reply = "Message ka text bhi bolo. Example: RAVAN, Abhishek ko message bhejo, bolo Hello."
                     speak(reply); done(reply)
@@ -345,7 +362,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 val reply = "YouTube par search khol raha hoon."; speak(reply); done(reply)
             }
-            listOf("search", "google", "dhundo", "ढूंढ", "खोजो", "सर्च", "क्या है", "kya hai").any { it in q } -> {
+            listOf("search", "google par", "google pe", "dhundo", "ढूंढो", "खोजो", "सर्च", "गूगल पर", "गूगल पे").any { it in q } -> {
                 val cleaned = raw.replace(Regex("(?i)\\b(hey )?ravan\\b"), "")
                     .replace(Regex("(?i)\\b(search karo|search kar|google par|google pe|dhundo)\\b"), "")
                     .replace(Regex("(सर्च करो|गूगल पर|गूगल पे|ढूंढो|खोजो)"), "")
