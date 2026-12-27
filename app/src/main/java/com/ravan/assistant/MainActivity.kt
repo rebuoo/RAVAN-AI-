@@ -189,9 +189,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val reply = "Aaj " + SimpleDateFormat("EEEE, dd MMMM yyyy", Locale("hi", "IN")).format(Date()) + " hai."
                 speak(reply); done(reply)
             }
-            listOf("youtube", "यूट्यूब", "यू ट्यूब", "you tube", "yt", "यूट्यूब चलाओ").any { it in q } -> {
-                openApp("com.google.android.youtube", "YouTube", "https://www.youtube.com", done)
-            }
             listOf("whatsapp", "व्हाट्सएप", "व्हाट्स अप", "व्हाट्सऐप", "वाट्सएप").any { it in q } -> {
                 openApp("com.whatsapp", "WhatsApp", "https://web.whatsapp.com", done)
             }
@@ -361,6 +358,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val url = "https://www.youtube.com/results?search_query=" + Uri.encode(cleaned.ifBlank { raw })
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 val reply = "YouTube par search khol raha hoon."; speak(reply); done(reply)
+            }
+            listOf("youtube", "यूट्यूब", "यू ट्यूब", "you tube", "yt", "यूट्यूब चलाओ").any { it in q } -> {
+                openApp("com.google.android.youtube", "YouTube", "https://www.youtube.com", done)
             }
             listOf("search", "google par", "google pe", "dhundo", "ढूंढो", "खोजो", "सर्च", "गूगल पर", "गूगल पे").any { it in q } -> {
                 val cleaned = raw.replace(Regex("(?i)\\b(hey )?ravan\\b"), "")
