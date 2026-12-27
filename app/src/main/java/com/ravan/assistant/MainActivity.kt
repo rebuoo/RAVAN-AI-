@@ -37,7 +37,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var onStatus: ((String) -> Unit)? = null
 
     private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startListening() else onStatus?.invoke("Microphone permission is needed for voice input.")
+        if (granted) startListening() else onStatus?.invoke("Microphone permission denied. Allow it in phone Settings to use voice input.")
+    }
+
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        onStatus?.invoke(if (granted) "Notifications allowed." else "Notifications denied. Background status alerts may not appear.")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,7 +69,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 },
                 onEnroll = { status = "Voice enrollment is planned; a voice recording alone is not secure identity verification." },
-                onStopBubble = { stopService(Intent(this, FloatingBubbleService::class.java)); status = "Floating bubble stopped." }
+                onStopBubble = { stopService(Intent(this, FloatingBubbleService::class.java)); status = "Floating bubble stopped." },
+                onNotifications = {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) status = "Notifications already allowed."
+                        else notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else status = "Notification permission is not required on this Android version."
+                }
             )
         }
     }
@@ -227,7 +237,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 @Composable
 private fun RavanScreen(
     heard: String, status: String, onTalk: () -> Unit, onBubble: () -> Unit,
-    onEnroll: () -> Unit, onStopBubble: () -> Unit
+    onEnroll: () -> Unit, onStopBubble: () -> Unit, onNotifications: () -> Unit
 ) {
     val bg = Brush.verticalGradient(listOf(Color(0xFF080D18), Color(0xFF15152B), Color(0xFF080D18)))
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF00D9FF), background = Color(0xFF080D18))) {
@@ -248,6 +258,8 @@ private fun RavanScreen(
             Button(onClick = onTalk, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("🎙  TAP TO TALK") }
             OutlinedButton(onClick = onBubble, modifier = Modifier.fillMaxWidth()) { Text("Enable Floating Bubble") }
             OutlinedButton(onClick = onStopBubble, modifier = Modifier.fillMaxWidth()) { Text("Stop Floating Bubble") }
+            OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow Notifications") }
+            Text("Permissions are requested only when a feature needs them. RAVAN does not bypass phone permissions.", color = Color.LightGray, fontSize = 11.sp)
             OutlinedButton(onClick = onEnroll, modifier = Modifier.fillMaxWidth()) { Text("Voice Setup / Enrollment") }
             Text("RAVAN • Early access build 0.2.0", color = Color.Gray, fontSize = 11.sp)
         }
