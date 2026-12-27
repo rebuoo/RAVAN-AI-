@@ -18,6 +18,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
+import androidx.camera.camera2.interop.Camera2Interop
+import android.hardware.camera2.CaptureRequest
+import android.util.Xml
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -103,6 +106,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun RavanCameraApp(cameraExecutor: ExecutorService) {
     val context = LocalContext.current
+    val looks = remember { loadLooks(context) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var hasPermission by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
@@ -150,7 +154,7 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                             val extensionAvailable = extensionMode != null && extensions.isExtensionAvailable(baseSelector, extensionMode)
                             val chosenSelector = if (extensionAvailable && extensionMode != null) extensions.getExtensionEnabledCameraSelector(baseSelector, extensionMode) else baseSelector
                             val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
-                            val photo = ImageCapture.Builder()
+                            val photoBuilder = ImageCapture.Builder()
                                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                                 .setJpegQuality(100)
                                 .setResolutionSelector(
@@ -158,7 +162,15 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                                         .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
                                         .build()
                                 )
-                                .build()
+                            // Ask the phone's Camera2 ISP for its highest-quality still processing.
+                            // Unsupported vendor requests are safely ignored by CameraX/device HAL.
+                            Camera2Interop.Extender(photoBuilder)
+                                .setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY)
+                                .setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
+                                .setCaptureRequestOption(CaptureRequest.HOT_PIXEL_MODE, CaptureRequest.HOT_PIXEL_MODE_HIGH_QUALITY)
+                                .setCaptureRequestOption(CaptureRequest.SHADING_MODE, CaptureRequest.SHADING_MODE_HIGH_QUALITY)
+                                .setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY)
+                            val photo = photoBuilder.build()
                             provider.unbindAll()
                             val boundCamera = provider.bindToLifecycle(lifecycleOwner, chosenSelector, preview, photo)
                             boundProvider = provider
@@ -337,7 +349,14 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                                             } ?: throw IllegalStateException("Photo write failed")
                                             source?.recycle()
                                             graded?.recycle()
-                                            val thumb = BitmapFactory.decodeFile(temp.absolutePath)?.asImageBitmap()
+                                            // Make the gallery preview from the processed output before deleting temp.
+                                            val thumbBitmap = if (graded != null) {
+                                                Bitmap.createScaledBitmap(graded, 160, 160, true)
+                                            } else {
+                                                val thumbOptions = BitmapFactory.Options().apply { inSampleSize = 8 }
+                                                BitmapFactory.decodeFile(temp.absolutePath, thumbOptions)
+                                            }
+                                            val thumb = thumbBitmap?.asImageBitmap()
                                             temp.delete()
                                             android.os.Handler(android.os.Looper.getMainLooper()).post {
                                                 lastPhoto = uri
@@ -394,6 +413,29 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
             Text(message, color = Color(0xFF9B9BA5), fontSize = 10.sp, maxLines = 1, modifier = Modifier.padding(top = 3.dp))
         }
     }
+}
+
+private fun loadLooks(context: android.content.Context): List<PhotoLook> {
+    val result = mutableListOf<PhotoLook>()
+    context.resources.getXml(R.xml.color_grades).use { parser ->
+        var event = parser.eventType
+        while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            if (event == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "look") {
+                result.add(
+                    PhotoLook(
+                        name = parser.getAttributeValue(null, "name") ?: "Natural",
+                        saturation = parser.getAttributeValue(null, "saturation")?.toFloatOrNull() ?: 1f,
+                        contrast = parser.getAttributeValue(null, "contrast")?.toFloatOrNull() ?: 1f,
+                        red = parser.getAttributeValue(null, "red")?.toFloatOrNull() ?: 0f,
+                        green = parser.getAttributeValue(null, "green")?.toFloatOrNull() ?: 0f,
+                        blue = parser.getAttributeValue(null, "blue")?.toFloatOrNull() ?: 0f
+                    )
+                )
+            }
+            event = parser.next()
+        }
+    }
+    return result.ifEmpty { listOf(PhotoLook("Natural", 1f, 1f)) }
 }
 
 private fun applyLook(source: Bitmap, look: PhotoLook): Bitmap {
