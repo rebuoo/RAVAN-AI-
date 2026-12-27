@@ -185,6 +185,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             listOf("whatsapp", "व्हाट्सएप", "व्हाट्स अप").any { it in q } -> {
                 openApp("com.whatsapp", "WhatsApp", "https://web.whatsapp.com", done)
             }
+            (q.contains("instagram") || q.contains("इंस्टाग्राम") || q.contains("reel")) && (q.contains("scroll") || q.contains("स्क्रॉल") || q.contains("नीचे")) -> {
+                val service = RavanAccessibilityService.active
+                if (service == null) {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    val reply = "Accessibility settings kholo aur RAVAN service ON karo. Phir Instagram reel par wapas aakar command dobara bolo."
+                    speak(reply); done(reply)
+                } else {
+                    val reply = service.performVoiceAction("scroll")
+                    speak(reply); done(reply)
+                }
+            }
+            (q.contains("instagram") || q.contains("इंस्टाग्राम") || q.contains("reel")) && (q.contains("like") || q.contains("लाइक")) -> {
+                val service = RavanAccessibilityService.active
+                if (service == null) {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    val reply = "Reel like karne ke liye Accessibility settings mein RAVAN service ON karo. Phir reel par command dobara bolo."
+                    speak(reply); done(reply)
+                } else {
+                    val reply = service.performVoiceAction("like")
+                    speak(reply); done(reply)
+                }
+            }
             listOf("instagram", "इंस्टाग्राम").any { it in q } -> {
                 openApp("com.instagram.android", "Instagram", "https://www.instagram.com", done)
             }
@@ -231,7 +253,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             Regex("(?i)(send|message|sms|मैसेज|संदेश)").containsMatchIn(raw) -> {
                 val nameMatch = Regex("(?i)(?:to|ko)\\s+(.+?)\\s+(?:say|bolo|message|कि|कहो)\\s+(.+)$").find(raw)
                 val numberMatch = Regex("(?:\\+?\\d[\\d -]{7,}\\d)").find(raw)
-                val bodyMatch = Regex("(?i)(?:say|bolo|message|कि|कहो)\\s+(.+)$").find(raw)
+                val bodyMatch = Regex("(?i)(?:say|bolo|kaho|कहो)\\s+(.+)$").find(raw) ?: Regex("(?i)message\\s+(?:bhejo\\s+)?(.+)$").find(raw)
                 val body = bodyMatch?.groupValues?.get(1)?.trim()
                 if (body.isNullOrBlank()) {
                     val reply = "Message ka text bhi bolo. Example: RAVAN, Abhishek ko message bhejo, bolo Hello."
