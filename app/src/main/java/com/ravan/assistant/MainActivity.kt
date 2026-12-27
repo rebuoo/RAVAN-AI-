@@ -1,7 +1,6 @@
 package com.ravan.assistant
 
 import android.Manifest
-import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -45,7 +44,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         setContent {
-            var heard by remember { mutableStateOf("Tap the microphone and say: Hey RAVAN") }
+            var heard by remember { mutableStateOf("Tap the microphone and say: Hey RAVAN, YouTube kholo") }
             var status by remember { mutableStateOf("Ready") }
             onText = { heard = it; runCommand(it) { answer -> status = answer } }
             onStatus = { status = it }
@@ -87,11 +86,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { onStatus?.invoke("Thinking…") }
-            override fun onError(error: Int) { onStatus?.invoke("Couldn't hear that clearly. Tap and try again.") }
+            override fun onEndOfSpeech() { onStatus?.invoke("Command samajh raha hoon…") }
+            override fun onError(error: Int) {
+                onStatus?.invoke("Awaaz clear nahi mili (error $error). Mic dabakar dobara bolo.")
+            }
             override fun onResults(results: Bundle?) {
                 val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (words.isNullOrBlank()) onStatus?.invoke("No speech detected.") else onText?.invoke(words)
+                if (words.isNullOrBlank()) onStatus?.invoke("Kuch sunai nahi diya. Dobara bolo.")
+                else onText?.invoke(words)
             }
             override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -100,36 +102,119 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
+            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
         }
         recognizer?.startListening(intent)
     }
 
+    private fun launchApp(packageName: String): Boolean {
+        return try {
+            val launch = packageManager.getLaunchIntentForPackage(packageName)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(launch)
+                true
+            } else if (android.os.Build.VERSION.SDK_INT >= 33) {
+                val sender = packageManager.getLaunchIntentSenderForPackage(packageName)
+                sender.sendIntent(this, 0, null, null, null)
+                true
+            } else false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openApp(packageName: String, label: String, webFallback: String? = null, done: (String) -> Unit) {
+        if (launchApp(packageName)) {
+            speak(" $label khol raha hoon.")
+            done("$label khol diya.")
+        } else if (webFallback != null) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webFallback)))
+            speak("$label app nahi mili, website khol raha hoon.")
+            done("$label app nahi mili; website khol di.")
+        } else {
+            speak("$label app is phone mein nahi mili.")
+            done("$label app is phone mein install nahi hai.")
+        }
+    }
+
+    private fun speak(message: String) {
+        tts?.speak(message.trim(), TextToSpeech.QUEUE_FLUSH, null, "ravan_reply")
+    }
+
     private fun runCommand(raw: String, done: (String) -> Unit) {
         val q = raw.lowercase(Locale.ROOT)
-        val reply = when {
-            "time" in q || "समय" in q || "kitne baje" in q ->
-                "Abhi " + SimpleDateFormat("hh:mm a", Locale("en", "IN")).format(Date()) + " baj rahe hain."
-            "date" in q || "तारीख" in q || "aaj kya din" in q ->
-                "Aaj " + SimpleDateFormat("EEEE, dd MMMM yyyy", Locale("hi", "IN")).format(Date()) + " hai."
-            "setting" in q || "सेटिंग" in q -> {
-                startActivity(Intent(Settings.ACTION_SETTINGS)); "Settings khol raha hoon."
+            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        when {
+            listOf("time", "समय", "कितने बजे", "kitne baje", "वक्त").any { it in q } -> {
+                val reply = "Abhi " + SimpleDateFormat("hh:mm a", Locale("en", "IN")).format(Date()) + " baj rahe hain."
+                speak(reply); done(reply)
             }
-            "wifi" in q -> {
-                startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)); "Wi-Fi settings khol raha hoon."
+            listOf("date", "तारीख", "आज क्या दिन", "aaj kya din", "आज की तारीख").any { it in q } -> {
+                val reply = "Aaj " + SimpleDateFormat("EEEE, dd MMMM yyyy", Locale("hi", "IN")).format(Date()) + " hai."
+                speak(reply); done(reply)
             }
-            "bluetooth" in q -> {
-                startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)); "Bluetooth settings khol raha hoon."
+            listOf("youtube", "यूट्यूब", "यू ट्यूब").any { it in q } -> {
+                openApp("com.google.android.youtube", "YouTube", "https://www.youtube.com", done)
             }
-            "search" in q || "google" in q || "dhundo" in q || "ढूंढ" in q || "kya hai" in q -> {
-                val search = Intent(Intent.ACTION_WEB_SEARCH).putExtra("query", raw)
-                try { startActivity(search); "Internet par search khol raha hoon." }
-                catch (_: Exception) { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(raw)))); "Search khol raha hoon." }
+            listOf("whatsapp", "व्हाट्सएप", "व्हाट्स अप").any { it in q } -> {
+                openApp("com.whatsapp", "WhatsApp", "https://web.whatsapp.com", done)
             }
-            else -> "Main abhi basic commands samajh sakta hoon. Internet search ke liye 'Google par … search karo' bolo."
+            listOf("instagram", "इंस्टाग्राम").any { it in q } -> {
+                openApp("com.instagram.android", "Instagram", "https://www.instagram.com", done)
+            }
+            listOf("chrome", "क्रोम", "browser", "ब्राउज़र").any { it in q } -> {
+                openApp("com.android.chrome", "Chrome", "https://www.google.com", done)
+            }
+            listOf("maps", "map", "मैप", "मैप्स", "गूगल मैप").any { it in q } -> {
+                openApp("com.google.android.apps.maps", "Google Maps", "https://maps.google.com", done)
+            }
+            listOf("gmail", "जीमेल", "email", "ईमेल").any { it in q } -> {
+                openApp("com.google.android.gm", "Gmail", "https://mail.google.com", done)
+            }
+            listOf("camera", "कैमरा", "कैमरा खोल").any { it in q } -> {
+                try {
+                    startActivity(Intent("android.media.action.IMAGE_CAPTURE"))
+                    val reply = "Camera khol raha hoon."; speak(reply); done(reply)
+                } catch (_: Exception) { val reply = "Camera nahi khul saka."; speak(reply); done(reply) }
+            }
+            listOf("calculator", "कैलकुलेटर", "गणना").any { it in q } -> {
+                try {
+                    startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALCULATOR))
+                    val reply = "Calculator khol raha hoon."; speak(reply); done(reply)
+                } catch (_: Exception) { val reply = "Calculator nahi mila."; speak(reply); done(reply) }
+            }
+            listOf("setting", "सेटिंग", "सेटिंग्स").any { it in q } -> {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+                val reply = "Settings khol raha hoon."; speak(reply); done(reply)
+            }
+            listOf("wifi", "वाईफाई", "वाई फाई").any { it in q } -> {
+                startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                val reply = "Wi-Fi settings khol raha hoon."; speak(reply); done(reply)
+            }
+            listOf("bluetooth", "ब्लूटूथ").any { it in q } -> {
+                startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                val reply = "Bluetooth settings khol raha hoon."; speak(reply); done(reply)
+            }
+            listOf("search", "google", "dhundo", "ढूंढ", "खोजो", "सर्च", "क्या है", "kya hai").any { it in q } -> {
+                val cleaned = raw.replace(Regex("(?i)\\b(hey )?ravan\\b"), "")
+                    .replace(Regex("(?i)\\b(search karo|search kar|google par|google pe|dhundo)\\b"), "")
+                    .replace(Regex("(सर्च करो|गूगल पर|गूगल पे|ढूंढो|खोजो)"), "")
+                    .trim()
+                val url = "https://www.google.com/search?q=" + Uri.encode(cleaned.ifBlank { raw })
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                val reply = "Google par search khol raha hoon."; speak(reply); done(reply)
+            }
+            else -> {
+                val reply = "Ye command abhi supported nahi hai. YouTube kholo, WhatsApp kholo, Instagram kholo, camera kholo, time batao ya Google par search bolo."
+                speak(reply); done(reply)
+            }
         }
-        tts?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "ravan_reply")
-        done(reply)
     }
 
     override fun onDestroy() {
@@ -164,7 +249,7 @@ private fun RavanScreen(
             OutlinedButton(onClick = onBubble, modifier = Modifier.fillMaxWidth()) { Text("Enable Floating Bubble") }
             OutlinedButton(onClick = onStopBubble, modifier = Modifier.fillMaxWidth()) { Text("Stop Floating Bubble") }
             OutlinedButton(onClick = onEnroll, modifier = Modifier.fillMaxWidth()) { Text("Voice Setup / Enrollment") }
-            Text("RAVAN • Early access build 0.1.0", color = Color.Gray, fontSize = 11.sp)
+            Text("RAVAN • Early access build 0.2.0", color = Color.Gray, fontSize = 11.sp)
         }
     }
 }
