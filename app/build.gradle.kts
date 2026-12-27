@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
-    namespace = "com.ravan.camera"
+    namespace = "com.ravan.assistant"
     compileSdk = 35
     defaultConfig {
         applicationId = "com.ravan.camera"
