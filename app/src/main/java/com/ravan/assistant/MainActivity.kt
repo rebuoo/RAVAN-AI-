@@ -1,418 +1,313 @@
 package com.ravan.assistant
 
 import android.Manifest
-import android.content.Intent
-import android.media.AudioManager
-import android.provider.ContactsContract
+import android.content.ContentValues
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.net.Uri
 import android.os.Bundle
-import android.provider.Settings
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
-class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
-    private var tts: TextToSpeech? = null
-    private var recognizer: SpeechRecognizer? = null
-    private var onText: ((String) -> Unit)? = null
-    private var onStatus: ((String) -> Unit)? = null
-    private var pendingContactCommand: String? = null
+private data class PhotoLook(
+    val name: String,
+    val saturation: Float,
+    val contrast: Float,
+    val red: Float = 0f,
+    val green: Float = 0f,
+    val blue: Float = 0f
+)
 
-    private val audioPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startListening() else onStatus?.invoke("Microphone permission denied. Allow it in phone Settings to use voice input.")
-    }
+private val looks = listOf(
+    PhotoLook("Natural", 1.04f, 1.025f, 1f, 1f, 1f),
+    PhotoLook("iPhone", 1.10f, 1.045f, 1f, 1.5f, 2.5f),
+    PhotoLook("Portrait Glow", 1.06f, 1.035f, 2.5f, 1.5f, 0f),
+    PhotoLook("Cinema", 1.12f, 1.10f, 1.5f, 0f, 3f),
+    PhotoLook("Teal Film", 1.08f, 1.08f, -1f, 2f, 4f),
+    PhotoLook("Golden Hour", 1.12f, 1.06f, 4f, 2f, -2f),
+    PhotoLook("Night Clean", 1.08f, 1.08f, 2f, 2f, 4f),
+    PhotoLook("Emerald Auto", 1.14f, 1.08f, -1f, 3f, 1f),
+    PhotoLook("Moody", 1.02f, 1.13f, 0f, 0f, 2f),
+    PhotoLook("Vivid", 1.20f, 1.07f, 1f, 1f, 0f)
+)
 
-    private val contactsPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val pending = pendingContactCommand
-        pendingContactCommand = null
-        if (granted && pending != null) runCommand(pending) { answer -> onStatus?.invoke(answer) }
-        else onStatus?.invoke("Contacts permission denied. Message by contact name is unavailable.")
-    }
-
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        onStatus?.invoke(if (granted) "Notifications allowed." else "Notifications denied. Background status alerts may not appear.")
-    }
+class MainActivity : ComponentActivity() {
+    private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tts = TextToSpeech(this, this)
-        setContent {
-            var heard by remember { mutableStateOf("Tap the microphone and say: Hey RAVAN, YouTube kholo") }
-            var status by remember { mutableStateOf("Ready") }
-            onText = { heard = it; runCommand(it) { answer -> status = answer } }
-            onStatus = { status = it }
-            RavanScreen(
-                heard = heard,
-                status = status,
-                onTalk = {
-                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startListening()
-                    else audioPermission.launch(Manifest.permission.RECORD_AUDIO)
-                },
-                onBubble = {
-                    if (!Settings.canDrawOverlays(this)) {
-                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                        status = "Allow display over other apps, then tap Floating Bubble again."
-                    } else {
-                        startService(Intent(this, FloatingBubbleService::class.java))
-                        status = "Floating bubble enabled."
-                    }
-                },
-                onEnroll = { status = "Voice enrollment is planned; a voice recording alone is not secure identity verification." },
-                onStopBubble = { stopService(Intent(this, FloatingBubbleService::class.java)); status = "Floating bubble stopped." },
-                onNotifications = {
-                    if (android.os.Build.VERSION.SDK_INT >= 33) {
-                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) status = "Notifications already allowed."
-                        else notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else status = "Notification permission is not required on this Android version."
-                }
-            )
-        }
-    }
-
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) tts?.language = Locale("hi", "IN")
-    }
-
-    private fun startListening() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            onStatus?.invoke("Speech recognition is not available on this phone.")
-            return
-        }
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this)
-        recognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { onStatus?.invoke("Listening…") }
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { onStatus?.invoke("Command samajh raha hoon…") }
-            override fun onError(error: Int) {
-                onStatus?.invoke("Awaaz clear nahi mili (error $error). Mic dabakar dobara bolo.")
-            }
-            override fun onResults(results: Bundle?) {
-                val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (words.isNullOrBlank()) onStatus?.invoke("Kuch sunai nahi diya. Dobara bolo.")
-                else onText?.invoke(words)
-            }
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "hi-IN")
-            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-        }
-        recognizer?.startListening(intent)
-    }
-
-    private fun launchApp(packageName: String): Boolean {
-        return try {
-            val launch = packageManager.getLaunchIntentForPackage(packageName)
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(launch)
-                true
-            } else if (android.os.Build.VERSION.SDK_INT >= 33) {
-                val sender = packageManager.getLaunchIntentSenderForPackage(packageName)
-                sender.sendIntent(this, 0, null, null, null)
-                true
-            } else false
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun openApp(packageName: String, label: String, webFallback: String? = null, done: (String) -> Unit) {
-        if (launchApp(packageName)) {
-            speak(" $label khol raha hoon.")
-            done("$label khol diya.")
-        } else if (webFallback != null) {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webFallback)))
-            speak("$label app nahi mili, website khol raha hoon.")
-            done("$label app nahi mili; website khol di.")
-        } else {
-            speak("$label app is phone mein nahi mili.")
-            done("$label app is phone mein install nahi hai.")
-        }
-    }
-
-    private fun speak(message: String) {
-        tts?.speak(message.trim(), TextToSpeech.QUEUE_FLUSH, null, "ravan_reply")
-    }
-
-    private fun runCommand(raw: String, done: (String) -> Unit) {
-        val q = raw.lowercase(Locale.ROOT)
-            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-
-        when {
-            // Handle common Hindi, Hinglish and English variations before falling back.
-            listOf("normal mode", "ringer on", "silent off", "silent hatao", "silent band", "रिंगर चालू", "साइलेंट बंद", "साइलेंट हटाओ").any { it in q } -> {
-                val audio = getSystemService(AUDIO_SERVICE) as AudioManager
-                try {
-                    audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
-                    val reply = "Ringer normal mode mein kar diya."; speak(reply); done(reply)
-                } catch (_: SecurityException) {
-                    val reply = "Ringer mode change nahi ho saka. Phone settings check karo."; speak(reply); done(reply)
-                }
-            }
-            listOf("time", "समय", "कितने बजे", "kitne baje", "वक्त", "समय बताओ", "time batao", "घड़ी").any { it in q } -> {
-                val reply = "Abhi " + SimpleDateFormat("hh:mm a", Locale("en", "IN")).format(Date()) + " baj rahe hain."
-                speak(reply); done(reply)
-            }
-            listOf("date", "तारीख", "आज क्या दिन", "aaj kya din", "आज की तारीख").any { it in q } -> {
-                val reply = "Aaj " + SimpleDateFormat("EEEE, dd MMMM yyyy", Locale("hi", "IN")).format(Date()) + " hai."
-                speak(reply); done(reply)
-            }
-            listOf("whatsapp", "व्हाट्सएप", "व्हाट्स अप", "व्हाट्सऐप", "वाट्सएप").any { it in q } -> {
-                openApp("com.whatsapp", "WhatsApp", "https://web.whatsapp.com", done)
-            }
-            (q.contains("instagram") || q.contains("इंस्टाग्राम") || q.contains("insta") || q.contains("इंस्टा") || q.contains("reel") || q.contains("रील")) && (q.contains("scroll") || q.contains("स्क्रॉल") || q.contains("नीचे")) -> {
-                val service = RavanAccessibilityService.active
-                if (service == null) {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    val reply = "Accessibility settings kholo aur RAVAN service ON karo. Phir Instagram reel par wapas aakar command dobara bolo."
-                    speak(reply); done(reply)
-                } else {
-                    val reply = service.performVoiceAction("scroll")
-                    speak(reply); done(reply)
-                }
-            }
-            (q.contains("instagram") || q.contains("इंस्टाग्राम") || q.contains("reel")) && (q.contains("like") || q.contains("लाइक")) -> {
-                val service = RavanAccessibilityService.active
-                if (service == null) {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    val reply = "Reel like karne ke liye Accessibility settings mein RAVAN service ON karo. Phir reel par command dobara bolo."
-                    speak(reply); done(reply)
-                } else {
-                    val reply = service.performVoiceAction("like")
-                    speak(reply); done(reply)
-                }
-            }
-            listOf("instagram", "इंस्टाग्राम", "insta", "इंस्टा").any { it in q } -> {
-                openApp("com.instagram.android", "Instagram", "https://www.instagram.com", done)
-            }
-            listOf("chrome", "क्रोम", "browser", "ब्राउज़र").any { it in q } -> {
-                openApp("com.android.chrome", "Chrome", "https://www.google.com", done)
-            }
-            listOf("maps", "map", "मैप", "मैप्स", "गूगल मैप").any { it in q } -> {
-                openApp("com.google.android.apps.maps", "Google Maps", "https://maps.google.com", done)
-            }
-            listOf("gmail", "जीमेल", "email", "ईमेल").any { it in q } -> {
-                openApp("com.google.android.gm", "Gmail", "https://mail.google.com", done)
-            }
-            listOf("volume up", "increase volume", "आवाज बढ़ा", "आवाज़ बढ़ा", "आवाज तेज", "आवाज़ तेज", "वॉल्यूम बढ़ा", "volume badhao", "awaaz badhao", "volume tez", "sound up", "तेज कर").any { it in q } -> {
-                val audio = getSystemService(AUDIO_SERVICE) as AudioManager
-                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
-                val reply = "Volume badha diya."; speak(reply); done(reply)
-            }
-            listOf("volume down", "decrease volume", "आवाज कम", "आवाज़ कम", "धीमा कर", "वॉल्यूम कम", "volume kam", "awaaz kam", "sound down", "कम कर").any { it in q } -> {
-                val audio = getSystemService(AUDIO_SERVICE) as AudioManager
-                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
-                val reply = "Volume kam kar diya."; speak(reply); done(reply)
-            }
-            listOf("mute", "silent", "फोन साइलेंट", "मोबाइल साइलेंट", "phone silent", "silent mode", "साइलेंट करो", "चुप करो", "ringer silent").any { it in q } -> {
-                val audio = getSystemService(AUDIO_SERVICE) as AudioManager
-                if (android.os.Build.VERSION.SDK_INT >= 23 && !(getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager).isNotificationPolicyAccessGranted) {
-                    startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-                    val reply = "Silent mode ke liye Do Not Disturb access allow karo, phir command dobara bolo."
-                    speak(reply); done(reply)
-                } else {
-                    try {
-                        audio.ringerMode = AudioManager.RINGER_MODE_SILENT
-                        val reply = "Phone silent mode mein kar diya."; speak(reply); done(reply)
-                    } catch (_: SecurityException) {
-                        val reply = "Silent mode permission nahi mili. Settings mein Do Not Disturb access allow karo."
-                        speak(reply); done(reply)
-                    }
-                }
-            }
-            listOf("call", "dial", "कॉल", "फोन लगाओ", "फोन करो", "कॉल करो", "मिलाओ").any { it in q } -> {
-                val number = Regex("(?:\\+?\\d[\\d -]{7,}\\d)").find(raw)?.value?.replace(Regex("[^+0-9]"), "")
-                val contactName = if (number.isNullOrBlank()) {
-                    Regex("(?i)(?:call|dial)\\s+(.+)$").find(raw)?.groupValues?.get(1)?.trim() ?: Regex("(?i)(.+?)\\s+(?:ko|को)\\s+(?:call|कॉल)(?:\\s+(?:karo|करो))?$").find(raw)?.groupValues?.get(1)?.trim()
-                } else null
-                val resolvedNumber = if (!number.isNullOrBlank()) number else if (!contactName.isNullOrBlank()) {
-                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-                        pendingContactCommand = raw
-                        contactsPermission.launch(Manifest.permission.READ_CONTACTS)
-                        done("Contact se call karne ke liye Contacts permission allow karo.")
-                        return
-                    }
-                    try {
-                        val uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(contactName))
-                        contentResolver.query(uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { cur ->
-                            if (cur.moveToFirst()) cur.getString(0) else null
-                        }
-                    } catch (_: Exception) { null }
-                } else null
-                if (resolvedNumber.isNullOrBlank()) {
-                    val reply = "Contact ya number nahi mila. Bolo: RAVAN call 9876543210, ya contact ka naam bolo."
-                    speak(reply); done(reply)
-                } else {
-                    try {
-                        startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$resolvedNumber")))
-                        val reply = "Phone dialer khol diya. Number check karke Call button aap dabao."
-                        speak(reply); done(reply)
-                    } catch (_: Exception) {
-                        val reply = "Phone dialer nahi khul saka."; speak(reply); done(reply)
-                    }
-                }
-            }
-            Regex("(?i)(send|message|sms|मैसेज|संदेश)").containsMatchIn(raw) -> {
-                val nameMatch = Regex("(?i)(?:to|ko)\\s+(.+?)\\s+(?:say|bolo|message|कि|कहो)\\s+(.+)$").find(raw)
-                val numberMatch = Regex("(?:\\+?\\d[\\d -]{7,}\\d)").find(raw)
-                val bodyMatch = Regex("(?i)(?:say|bolo|kaho|कहो)\\s+(.+)$").find(raw) ?: Regex("(?i)message\\s+(?:bhejo\\s+)?(.+)$").find(raw)
-                val body = bodyMatch?.groupValues?.get(1)?.trim()?.replace(Regex("(?i)^bhejo\\s+"), "")
-                if (body.isNullOrBlank()) {
-                    val reply = "Message ka text bhi bolo. Example: RAVAN, Abhishek ko message bhejo, bolo Hello."
-                    speak(reply); done(reply)
-                } else {
-                    val number = numberMatch?.value?.replace(Regex("[^+0-9]"), "")
-                    val contactName = nameMatch?.groupValues?.get(1)?.trim()
-                    val resolvedNumber = if (!number.isNullOrBlank()) number else if (!contactName.isNullOrBlank()) {
-                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-                            pendingContactCommand = raw
-                            contactsPermission.launch(Manifest.permission.READ_CONTACTS)
-                            done("Contacts permission allow karo; phir RAVAN message draft banayega.")
-                            return
-                        }
-                        try {
-                            val uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(contactName))
-                            contentResolver.query(uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { cur ->
-                                if (cur.moveToFirst()) cur.getString(0) else null
-                            }
-                        } catch (_: Exception) { null }
-                    } else null
-                    if (resolvedNumber.isNullOrBlank()) {
-                        val reply = "Contact nahi mila. Contact name sahi bolo ya number ke saath command do."
-                        speak(reply); done(reply)
-                    } else {
-                        val sms = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$resolvedNumber")).apply {
-                            putExtra("sms_body", body)
-                        }
-                        try {
-                            startActivity(sms)
-                            val reply = "Message draft ready hai. SMS app mein check karke Send dabao."
-                            speak(reply); done(reply)
-                        } catch (_: Exception) {
-                            val reply = "SMS app nahi khul saki."; speak(reply); done(reply)
-                        }
-                    }
-                }
-            }
-            listOf("camera", "कैमरा", "कैमरा खोल").any { it in q } -> {
-                try {
-                    startActivity(Intent("android.media.action.IMAGE_CAPTURE"))
-                    val reply = "Camera khol raha hoon."; speak(reply); done(reply)
-                } catch (_: Exception) { val reply = "Camera nahi khul saka."; speak(reply); done(reply) }
-            }
-            listOf("calculator", "कैलकुलेटर", "गणना").any { it in q } -> {
-                try {
-                    startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALCULATOR))
-                    val reply = "Calculator khol raha hoon."; speak(reply); done(reply)
-                } catch (_: Exception) { val reply = "Calculator nahi mila."; speak(reply); done(reply) }
-            }
-            listOf("setting", "सेटिंग", "सेटिंग्स").any { it in q } -> {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-                val reply = "Settings khol raha hoon."; speak(reply); done(reply)
-            }
-            listOf("wifi", "वाईफाई", "वाई फाई").any { it in q } -> {
-                startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
-                val reply = "Wi-Fi settings khol raha hoon."; speak(reply); done(reply)
-            }
-            listOf("bluetooth", "ब्लूटूथ").any { it in q } -> {
-                startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                val reply = "Bluetooth settings khol raha hoon."; speak(reply); done(reply)
-            }
-            (q.contains("youtube") || q.contains("यूट्यूब") || q.contains("yt")) && listOf("search", "सर्च", "dhundo", "ढूंढ", "खोजो", "par", "पे", "पर").any { it in q } -> {
-                val cleaned = raw.replace(Regex("(?i)\\b(hey )?ravan\\b"), "")
-                    .replace(Regex("(?i)\\b(youtube|you tube|yt|search|search karo|search kar|on youtube|youtube par|youtube pe)\\b"), "")
-                    .replace(Regex("(यूट्यूब|सर्च करो|सर्च|पर|पे|ढूंढो|खोजो)"), "")
-                    .trim()
-                val url = "https://www.youtube.com/results?search_query=" + Uri.encode(cleaned.ifBlank { raw })
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                val reply = "YouTube par search khol raha hoon."; speak(reply); done(reply)
-            }
-            listOf("youtube", "यूट्यूब", "यू ट्यूब", "you tube", "yt", "यूट्यूब चलाओ").any { it in q } -> {
-                openApp("com.google.android.youtube", "YouTube", "https://www.youtube.com", done)
-            }
-            listOf("search", "google par", "google pe", "google me", "google mein", "dhundo", "dhoondo", "khojo", "ढूंढो", "ढूंढ", "खोजो", "सर्च", "गूगल पर", "गूगल पे", "गूगल में", "गूगल मे").any { it in q } -> {
-                val cleaned = raw.replace(Regex("(?i)\\b(hey )?ravan\\b"), "")
-                    .replace(Regex("(?i)\\b(please|plz|bolo|bol|google par|google pe|google me|google mein|search karo|search kar|search|dhundo|dhoondo|khojo)\\b"), "")
-                    .replace(Regex("(बोलो|बताओ|गूगल पर|गूगल पे|गूगल में|गूगल मे|सर्च करो|सर्च|ढूंढो|ढूंढ|खोजो)"), "")
-                    .trim()
-                val url = "https://www.google.com/search?q=" + Uri.encode(cleaned.ifBlank { raw })
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                val reply = "Google par search khol raha hoon."; speak(reply); done(reply)
-            }
-            else -> {
-                val reply = "Ye command abhi samajh nahi aayi. App kholo: YouTube kholo, Instagram kholo, WhatsApp kholo, Camera kholo. Volume badhao ya time batao. Search ke liye clearly bolo: Google par search karo."
-                speak(reply); done(reply)
-            }
-        }
+        setContent { RavanCameraApp(cameraExecutor) }
     }
 
     override fun onDestroy() {
-        recognizer?.destroy()
-        tts?.shutdown()
+        cameraExecutor.shutdown()
         super.onDestroy()
     }
 }
 
 @Composable
-private fun RavanScreen(
-    heard: String, status: String, onTalk: () -> Unit, onBubble: () -> Unit,
-    onEnroll: () -> Unit, onStopBubble: () -> Unit, onNotifications: () -> Unit
-) {
-    val bg = Brush.verticalGradient(listOf(Color(0xFF080D18), Color(0xFF15152B), Color(0xFF080D18)))
-    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF00D9FF), background = Color(0xFF080D18))) {
+private fun RavanCameraApp(cameraExecutor: ExecutorService) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasPermission by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        hasPermission = it
+    }
+    var lens by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
+    var mode by remember { mutableStateOf("CAMERA") }
+    var selectedLook by remember { mutableIntStateOf(0) }
+    var capture by remember { mutableStateOf<ImageCapture?>(null) }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var message by remember { mutableStateOf("Ready • Original resolution preserved") }
+    var lastPhoto by remember { mutableStateOf<Uri?>(null) }
+
+    MaterialTheme(colorScheme = darkColorScheme(
+        primary = Color(0xFFE6B85C),
+        background = Color(0xFF080A0E),
+        surface = Color(0xFF151922)
+    )) {
         Column(
-            Modifier.fillMaxSize().background(bg).padding(22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically)
+            Modifier.fillMaxSize().background(Color(0xFF080A0E)).padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("R A V A N", color = Color(0xFF00D9FF), fontSize = 30.sp)
-            Text("PERSONAL VOICE ASSISTANT", color = Color.LightGray, fontSize = 11.sp)
-            Box(Modifier.size(150.dp).background(Color(0xFF102A42), CircleShape), contentAlignment = Alignment.Center) {
-                Text("R", color = Color(0xFF00D9FF), fontSize = 76.sp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("RAVAN AI", color = Color(0xFFE6B85C), fontSize = 25.sp, fontWeight = FontWeight.Black)
+                    Text("NATURAL PRO CAMERA", color = Color.LightGray, fontSize = 10.sp, letterSpacing = 2.sp)
+                }
+                Text("●  HD", color = Color(0xFFB8D8C0), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
-            Text(status, color = Color(0xFF9FEFFF))
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF20283A)), shape = RoundedCornerShape(18.dp)) {
-                Text(heard, Modifier.fillMaxWidth().padding(18.dp), color = Color.White)
+
+            Spacer(Modifier.height(12.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF1B202A)).padding(4.dp)
+            ) {
+                listOf("CAMERA", "PORTRAIT").forEach { item ->
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
+                            .background(if (mode == item) Color(0xFFE6B85C) else Color.Transparent)
+                            .clickable { mode = item }.padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(item, color = if (mode == item) Color.Black else Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
             }
-            Button(onClick = onTalk, modifier = Modifier.fillMaxWidth().height(54.dp)) { Text("🎙  TAP TO TALK") }
-            OutlinedButton(onClick = onBubble, modifier = Modifier.fillMaxWidth()) { Text("Enable Floating Bubble") }
-            OutlinedButton(onClick = onStopBubble, modifier = Modifier.fillMaxWidth()) { Text("Stop Floating Bubble") }
-            OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow Notifications") }
-            Text("Permissions are requested only when a feature needs them. RAVAN does not bypass phone permissions.", color = Color.LightGray, fontSize = 11.sp)
-            OutlinedButton(onClick = onEnroll, modifier = Modifier.fillMaxWidth()) { Text("Voice Setup / Enrollment") }
-            Text("RAVAN • Version 0.7.0", color = Color.Gray, fontSize = 11.sp)
+
+            Spacer(Modifier.height(12.dp))
+            Box(
+                Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF171C25))
+            ) {
+                if (hasPermission) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            PreviewView(ctx).apply {
+                                scaleType = PreviewView.ScaleType.FILL_CENTER
+                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                            }
+                        },
+                        update = { view ->
+                            val future = ProcessCameraProvider.getInstance(context)
+                            future.addListener({
+                                try {
+                                    val provider = future.get()
+                                    cameraProvider = provider
+                                    val preview = Preview.Builder().build().also {
+                                        it.setSurfaceProvider(view.surfaceProvider)
+                                    }
+                                    val photo = ImageCapture.Builder()
+                                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                                        .setJpegQuality(100)
+                                        .build()
+                                    provider.unbindAll()
+                                    provider.bindToLifecycle(
+                                        lifecycleOwner,
+                                        CameraSelector.Builder().requireLensFacing(lens).build(),
+                                        preview,
+                                        photo
+                                    )
+                                    capture = photo
+                                } catch (e: Exception) {
+                                    message = "Camera start nahi hua: ${e.localizedMessage ?: "unknown error"}"
+                                }
+                            }, ContextCompat.getMainExecutor(context))
+                        }
+                    )
+                } else {
+                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Camera permission required", color = Color.White)
+                        Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) { Text("Allow Camera") }
+                    }
+                }
+                Text(
+                    if (mode == "PORTRAIT") "PORTRAIT LOOK • natural skin tone" else "LIVE CAMERA PREVIEW",
+                    Modifier.align(Alignment.BottomCenter).padding(12.dp)
+                        .clip(RoundedCornerShape(30.dp)).background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 7.dp),
+                    color = Color.White, fontSize = 10.sp, letterSpacing = 1.sp
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("PRO FILTERS", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text("10 LOOKS", color = Color(0xFFE6B85C), fontSize = 10.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                looks.forEachIndexed { index, look ->
+                    Column(
+                        Modifier.clip(RoundedCornerShape(13.dp))
+                            .background(if (selectedLook == index) Color(0xFF4A3B20) else Color(0xFF1A202B))
+                            .border(if (selectedLook == index) 1.dp else 0.dp, Color(0xFFE6B85C), RoundedCornerShape(13.dp))
+                            .clickable { selectedLook = index }.padding(horizontal = 13.dp, vertical = 9.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(look.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(message, color = Color(0xFFB9C1CF), fontSize = 10.sp, maxLines = 1)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                OutlinedButton(
+                    onClick = { lens = if (lens == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK },
+                    shape = CircleShape
+                ) { Text("↻", fontSize = 20.sp) }
+
+                Button(
+                    onClick = {
+                        val camera = capture
+                        if (camera == null) {
+                            message = "Camera is starting. Please wait."
+                        } else {
+                            message = "Capturing full-resolution photo…"
+                            val temp = File(context.cacheDir, "ravan_${System.currentTimeMillis()}.jpg")
+                            val options = ImageCapture.OutputFileOptions.Builder(temp).build()
+                            val chosenLook = looks[selectedLook]
+                            camera.takePicture(options, cameraExecutor, object : ImageCapture.OnImageSavedCallback {
+                                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                                    try {
+                                        val original = BitmapFactory.decodeFile(temp.absolutePath)
+                                            ?: throw IllegalStateException("Photo decode failed")
+                                        val result = applyLook(original, chosenLook)
+                                        val values = ContentValues().apply {
+                                            put(MediaStore.Images.Media.DISPLAY_NAME, "RAVAN_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.jpg")
+                                            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                                            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RAVAN AI")
+                                        }
+                                        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                                            ?: throw IllegalStateException("Gallery save failed")
+                                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                                            result.compress(Bitmap.CompressFormat.JPEG, 100, stream)
+                                        } ?: throw IllegalStateException("Could not write photo")
+                                        original.recycle()
+                                        result.recycle()
+                                        temp.delete()
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                            lastPhoto = uri
+                                            message = "Saved in Gallery • Pictures/RAVAN AI"
+                                        }
+                                    } catch (e: Exception) {
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                            message = "Photo save error: ${e.localizedMessage ?: "unknown"}"
+                                        }
+                                    }
+                                }
+                                override fun onError(exception: ImageCaptureException) {
+                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                        message = "Capture failed: ${exception.message}"
+                                    }
+                                }
+                            })
+                        }
+                    },
+                    modifier = Modifier.size(74.dp),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE6B85C))
+                ) {
+                    Box(Modifier.size(52.dp).border(3.dp, Color.Black, CircleShape).padding(4.dp).background(Color.White, CircleShape))
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        lastPhoto?.let { uri ->
+                            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "image/*")
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(intent)
+                        } ?: run { message = "Pehle ek photo click karo." }
+                    },
+                    shape = CircleShape
+                ) { Text("▣", fontSize = 19.sp) }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("Natural enhancement • Full-size JPEG • No fake detail generation", color = Color(0xFF737D8E), fontSize = 9.sp)
         }
     }
+}
+
+private fun applyLook(source: Bitmap, look: PhotoLook): Bitmap {
+    val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+    val saturation = ColorMatrix().apply { setSaturation(look.saturation) }
+    val tone = ColorMatrix(floatArrayOf(
+        look.contrast, 0f, 0f, 0f, look.red + 1.5f,
+        0f, look.contrast, 0f, 0f, look.green + 1.5f,
+        0f, 0f, look.contrast, 0f, look.blue + 1.5f,
+        0f, 0f, 0f, 1f, 0f
+    ))
+    saturation.postConcat(tone)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = ColorMatrixColorFilter(saturation)
+    }
+    Canvas(output).drawBitmap(source, 0f, 0f, paint)
+    return output
 }
