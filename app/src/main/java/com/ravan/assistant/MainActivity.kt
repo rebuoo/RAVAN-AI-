@@ -258,7 +258,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             listOf("call", "dial", "कॉल", "फोन लगाओ", "फोन करो", "कॉल करो", "मिलाओ").any { it in q } -> {
                 val number = Regex("(?:\\+?\\d[\\d -]{7,}\\d)").find(raw)?.value?.replace(Regex("[^+0-9]"), "")
                 val contactName = if (number.isNullOrBlank()) {
-                    Regex("(?i)(?:call|dial|कॉल करो|फोन करो|मिलाओ)\\s+(.+)$").find(raw)?.groupValues?.get(1)?.trim()
+                    Regex("(?i)(?:call|dial)\\s+(.+)$").find(raw)?.groupValues?.get(1)?.trim() ?: Regex("(?i)(.+?)\\s+(?:ko|को)\\s+(?:call|कॉल)(?:\\s+(?:karo|करो))?$").find(raw)?.groupValues?.get(1)?.trim()
                 } else null
                 val resolvedNumber = if (!number.isNullOrBlank()) number else if (!contactName.isNullOrBlank()) {
                     if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
