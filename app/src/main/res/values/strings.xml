@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">RAVAN</string>
+    <string name="accessibility_service_description">RAVAN voice commands for scrolling Instagram and liking a reel only when you explicitly ask.</string>
+</resources>
