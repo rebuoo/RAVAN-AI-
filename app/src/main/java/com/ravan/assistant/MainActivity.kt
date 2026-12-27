@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.view.View
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -21,6 +22,8 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.extensions.ExtensionMode
+import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -105,7 +108,7 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
     var message by remember { mutableStateOf("Ready • Original resolution preserved") }
     var lastPhoto by remember { mutableStateOf<Uri?>(null) }
 
-    DisposableEffect(hasPermission, previewView, lens, lifecycleOwner) {
+    DisposableEffect(hasPermission, previewView, lens, mode, lifecycleOwner) {
         var active = true
         var boundProvider: ProcessCameraProvider? = null
         val view = previewView
@@ -115,13 +118,26 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                 if (!active) return@addListener
                 try {
                     val provider = future.get()
-                    val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
-                    val photo = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setJpegQuality(95).build()
-                    provider.unbindAll()
-                    provider.bindToLifecycle(lifecycleOwner, CameraSelector.Builder().requireLensFacing(lens).build(), preview, photo)
-                    boundProvider = provider
-                    capture = photo
-                    message = "Camera ready"
+                    val baseSelector = CameraSelector.Builder().requireLensFacing(lens).build()
+                    val extensionFuture = ExtensionsManager.getInstanceAsync(context, provider)
+                    extensionFuture.addListener({
+                        if (!active) return@addListener
+                        try {
+                            val extensions = extensionFuture.get()
+                            val bokehAvailable = mode == "PORTRAIT" && extensions.isExtensionAvailable(baseSelector, ExtensionMode.BOKEH)
+                            val chosenSelector = if (bokehAvailable) extensions.getExtensionEnabledCameraSelector(baseSelector, ExtensionMode.BOKEH) else baseSelector
+                            val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
+                            val photo = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setJpegQuality(95).build()
+                            provider.unbindAll()
+                            provider.bindToLifecycle(lifecycleOwner, chosenSelector, preview, photo)
+                            boundProvider = provider
+                            capture = photo
+                            message = if (mode == "PORTRAIT" && !bokehAvailable) "Portrait blur unsupported on this camera; using normal camera" else if (bokehAvailable) "Portrait bokeh ready" else "Camera ready"
+                        } catch (e: Exception) {
+                            capture = null
+                            message = "Camera error: " + (e.localizedMessage ?: "Please restart app")
+                        }
+                    }, ContextCompat.getMainExecutor(context))
                 } catch (e: Exception) {
                     capture = null
                     message = "Camera error: " + (e.localizedMessage ?: "Please restart app")
@@ -177,7 +193,13 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                             }.also { previewView = it }
                         },
-                        update = { view -> if (previewView !== view) previewView = view }
+                        update = { view ->
+                            if (previewView !== view) previewView = view
+                            val matrix = makeLookMatrix(looks[selectedLook])
+                            view.setLayerType(View.LAYER_TYPE_HARDWARE, Paint().apply {
+                                colorFilter = ColorMatrixColorFilter(matrix)
+                            })
+                        }
                     )
                 } else {
                     Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -214,7 +236,7 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
             }
 
             Spacer(Modifier.height(8.dp))
-            Text("Selected look: " + looks[selectedLook].name + " • Filter applies when you capture", color = Color(0xFFE6B85C), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            Text("Selected look: " + looks[selectedLook].name + " • live preview + saved photo", color = Color(0xFFE6B85C), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(message, color = Color(0xFFB9C1CF), fontSize = 10.sp, maxLines = 1)
             Spacer(Modifier.height(8.dp))
@@ -301,6 +323,15 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
 
 private fun applyLook(source: Bitmap, look: PhotoLook): Bitmap {
     val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+    val matrix = makeLookMatrix(look)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        colorFilter = ColorMatrixColorFilter(matrix)
+    }
+    Canvas(output).drawBitmap(source, 0f, 0f, paint)
+    return output
+}
+
+private fun makeLookMatrix(look: PhotoLook): ColorMatrix {
     val saturation = ColorMatrix().apply { setSaturation(look.saturation) }
     val tone = ColorMatrix(floatArrayOf(
         look.contrast, 0f, 0f, 0f, look.red + 1.5f,
@@ -309,9 +340,5 @@ private fun applyLook(source: Bitmap, look: PhotoLook): Bitmap {
         0f, 0f, 0f, 1f, 0f
     ))
     saturation.postConcat(tone)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        colorFilter = ColorMatrixColorFilter(saturation)
-    }
-    Canvas(output).drawBitmap(source, 0f, 0f, paint)
-    return output
+    return saturation
 }
