@@ -17,10 +17,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
@@ -64,7 +67,7 @@ private data class PhotoLook(
 )
 
 private val looks = listOf(
-    PhotoLook("Natural", 1.04f, 1.025f, 1f, 1f, 1f),
+    PhotoLook("Natural", 1.0f, 1.0f, 0f, 0f, 0f),
     PhotoLook("iPhone", 1.10f, 1.045f, 1f, 1.5f, 2.5f),
     PhotoLook("Portrait Glow", 1.06f, 1.035f, 2.5f, 1.5f, 0f),
     PhotoLook("Cinema", 1.12f, 1.10f, 1.5f, 0f, 3f),
@@ -104,6 +107,9 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
     var mode by remember { mutableStateOf("CAMERA") }
     var selectedLook by remember { mutableIntStateOf(0) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
+    var cameraInstance by remember { mutableStateOf<Camera?>(null) }
+    var torchOn by remember { mutableStateOf(false) }
+    var exposureValue by remember { mutableFloatStateOf(0f) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var message by remember { mutableStateOf("Ready • Original resolution preserved") }
     var lastPhoto by remember { mutableStateOf<Uri?>(null) }
@@ -124,15 +130,37 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                         if (!active) return@addListener
                         try {
                             val extensions = extensionFuture.get()
-                            val bokehAvailable = mode == "PORTRAIT" && extensions.isExtensionAvailable(baseSelector, ExtensionMode.BOKEH)
-                            val chosenSelector = if (bokehAvailable) extensions.getExtensionEnabledCameraSelector(baseSelector, ExtensionMode.BOKEH) else baseSelector
+                            val extensionMode = when (mode) {
+                                "PORTRAIT" -> ExtensionMode.BOKEH
+                                "NIGHT" -> ExtensionMode.NIGHT
+                                else -> null
+                            }
+                            val extensionAvailable = extensionMode != null && extensions.isExtensionAvailable(baseSelector, extensionMode)
+                            val chosenSelector = if (extensionAvailable && extensionMode != null) extensions.getExtensionEnabledCameraSelector(baseSelector, extensionMode) else baseSelector
                             val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
-                            val photo = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setJpegQuality(95).build()
+                            val photo = ImageCapture.Builder()
+                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                                .setJpegQuality(100)
+                                .setResolutionSelector(
+                                    ResolutionSelector.Builder()
+                                        .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                                        .build()
+                                )
+                                .build()
                             provider.unbindAll()
-                            provider.bindToLifecycle(lifecycleOwner, chosenSelector, preview, photo)
+                            val boundCamera = provider.bindToLifecycle(lifecycleOwner, chosenSelector, preview, photo)
                             boundProvider = provider
+                            cameraInstance = boundCamera
                             capture = photo
-                            message = if (mode == "PORTRAIT" && !bokehAvailable) "Portrait blur unsupported on this camera; using normal camera" else if (bokehAvailable) "Portrait bokeh ready" else "Camera ready"
+                            torchOn = false
+                            exposureValue = 0f
+                            message = when {
+                                extensionAvailable && mode == "PORTRAIT" -> "Portrait bokeh ready"
+                                extensionAvailable && mode == "NIGHT" -> "Night mode active • hold steady"
+                                mode == "PORTRAIT" -> "Portrait blur unsupported; normal camera active"
+                                mode == "NIGHT" -> "Night extension unavailable; quality capture active"
+                                else -> "Camera ready • maximum quality mode"
+                            }
                         } catch (e: Exception) {
                             capture = null
                             message = "Camera error: " + (e.localizedMessage ?: "Please restart app")
@@ -143,8 +171,8 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                     message = "Camera error: " + (e.localizedMessage ?: "Please restart app")
                 }
             }, ContextCompat.getMainExecutor(context))
-        } else { capture = null }
-        onDispose { active = false; capture = null; boundProvider?.unbindAll() }
+        } else { capture = null; cameraInstance = null }
+        onDispose { active = false; capture = null; cameraInstance = null; boundProvider?.unbindAll() }
     }
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFFE6B85C),
@@ -160,14 +188,14 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                     Text("RAVAN AI", color = Color(0xFFE6B85C), fontSize = 25.sp, fontWeight = FontWeight.Black)
                     Text("NATURAL PRO CAMERA", color = Color.LightGray, fontSize = 10.sp, letterSpacing = 2.sp)
                 }
-                Text("●  HD", color = Color(0xFFB8D8C0), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("●  MAX QUALITY", color = Color(0xFFB8D8C0), fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
 
             Spacer(Modifier.height(12.dp))
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF1B202A)).padding(4.dp)
             ) {
-                listOf("CAMERA", "PORTRAIT").forEach { item ->
+                listOf("CAMERA", "PORTRAIT", "NIGHT").forEach { item ->
                     Box(
                         Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
                             .background(if (mode == item) Color(0xFFE6B85C) else Color.Transparent)
@@ -208,7 +236,7 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                     }
                 }
                 Text(
-                    if (mode == "PORTRAIT") "PORTRAIT LOOK • natural skin tone" else "LIVE CAMERA PREVIEW",
+                    when (mode) { "PORTRAIT" -> "PORTRAIT • device-supported background blur"; "NIGHT" -> "NIGHT • keep phone steady"; else -> "LIVE CAMERA PREVIEW" },
                     Modifier.align(Alignment.BottomCenter).padding(12.dp)
                         .clip(RoundedCornerShape(30.dp)).background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 7.dp),
                     color = Color.White, fontSize = 10.sp, letterSpacing = 1.sp
@@ -236,11 +264,34 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
             }
 
             Spacer(Modifier.height(8.dp))
-            Text("Selected look: " + looks[selectedLook].name + " • live preview + saved photo", color = Color(0xFFE6B85C), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            Text("Selected look: " + looks[selectedLook].name + " • applied to saved photo", color = Color(0xFFE6B85C), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("PHOTO BRIGHTNESS", color = Color.LightGray, fontSize = 10.sp)
+                Spacer(Modifier.width(10.dp))
+                Slider(value = exposureValue, onValueChange = { value ->
+                    exposureValue = value
+                    val state = cameraInstance?.cameraInfo?.exposureState
+                    if (state != null) {
+                        val index = value.toInt().coerceIn(state.exposureCompensationRange.lower, state.exposureCompensationRange.upper)
+                        cameraInstance?.cameraControl?.setExposureCompensationIndex(index)
+                    }
+                }, valueRange = -2f..2f, modifier = Modifier.weight(1f))
+                Text(String.format(Locale.US, "%.0f", exposureValue), color = Color(0xFFE6B85C), fontSize = 11.sp)
+            }
             Spacer(Modifier.height(6.dp))
             Text(message, color = Color(0xFFB9C1CF), fontSize = 10.sp, maxLines = 1)
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                OutlinedButton(
+                    onClick = {
+                        val next = !torchOn
+                        cameraInstance?.cameraControl?.enableTorch(next)
+                        torchOn = next
+                    },
+                    shape = CircleShape
+                ) { Text(if (torchOn) "⚡ ON" else "⚡", fontSize = 14.sp) }
+
                 OutlinedButton(
                     onClick = { lens = if (lens == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK },
                     shape = CircleShape
@@ -261,9 +312,9 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                             camera.takePicture(options, cameraExecutor, object : ImageCapture.OnImageSavedCallback {
                                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                                     try {
-                                        val original = BitmapFactory.decodeFile(temp.absolutePath)
-                                            ?: throw IllegalStateException("Photo decode failed")
-                                        val result = applyLook(original, chosenLook)
+                                        val original = if (selectedLook == 0) null else BitmapFactory.decodeFile(temp.absolutePath)
+                                            ?: if (selectedLook == 0) null else throw IllegalStateException("Photo decode failed")
+                                        val result = if (selectedLook == 0) null else applyLook(original!!, chosenLook)
                                         val values = ContentValues().apply {
                                             put(MediaStore.Images.Media.DISPLAY_NAME, "RAVAN_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.jpg")
                                             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -272,10 +323,14 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                                         val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                                             ?: throw IllegalStateException("Gallery save failed")
                                         context.contentResolver.openOutputStream(uri)?.use { stream ->
-                                            result.compress(Bitmap.CompressFormat.JPEG, 100, stream)
+                                            if (result == null) {
+                                                temp.inputStream().use { input -> input.copyTo(stream) }
+                                            } else {
+                                                result.compress(Bitmap.CompressFormat.JPEG, 100, stream)
+                                            }
                                         } ?: throw IllegalStateException("Could not write photo")
-                                        original.recycle()
-                                        result.recycle()
+                                        original?.recycle()
+                                        result?.recycle()
                                         temp.delete()
                                         android.os.Handler(android.os.Looper.getMainLooper()).post {
                                             lastPhoto = uri
@@ -334,9 +389,9 @@ private fun applyLook(source: Bitmap, look: PhotoLook): Bitmap {
 private fun makeLookMatrix(look: PhotoLook): ColorMatrix {
     val saturation = ColorMatrix().apply { setSaturation(look.saturation) }
     val tone = ColorMatrix(floatArrayOf(
-        look.contrast, 0f, 0f, 0f, look.red + 1.5f,
-        0f, look.contrast, 0f, 0f, look.green + 1.5f,
-        0f, 0f, look.contrast, 0f, look.blue + 1.5f,
+        look.contrast, 0f, 0f, 0f, look.red,
+        0f, look.contrast, 0f, 0f, look.green,
+        0f, 0f, look.contrast, 0f, look.blue,
         0f, 0f, 0f, 1f, 0f
     ))
     saturation.postConcat(tone)
