@@ -255,6 +255,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
             }
+            listOf("call", "phone", "dial", "कॉल", "फोन लगाओ", "फोन करो", "कॉल करो", "मिलाओ").any { it in q } -> {
+                val number = Regex("(?:\\+?\\d[\\d -]{7,}\\d)").find(raw)?.value?.replace(Regex("[^+0-9]"), "")
+                if (number.isNullOrBlank()) {
+                    val reply = "Call karne ke liye abhi number bolo, jaise: RAVAN call 9876543210. Main Phone dialer kholunga; call aap khud confirm karoge."
+                    speak(reply); done(reply)
+                } else {
+                    try {
+                        startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
+                        val reply = "Phone dialer khol diya. Number check karke call button aap dabao."
+                        speak(reply); done(reply)
+                    } catch (_: Exception) {
+                        val reply = "Phone dialer nahi khul saka."; speak(reply); done(reply)
+                    }
+                }
+            }
             Regex("(?i)(send|message|sms|मैसेज|संदेश)").containsMatchIn(raw) -> {
                 val nameMatch = Regex("(?i)(?:to|ko)\\s+(.+?)\\s+(?:say|bolo|message|कि|कहो)\\s+(.+)$").find(raw)
                 val numberMatch = Regex("(?:\\+?\\d[\\d -]{7,}\\d)").find(raw)
@@ -321,6 +336,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                 val reply = "Bluetooth settings khol raha hoon."; speak(reply); done(reply)
             }
+            (q.contains("youtube") || q.contains("यूट्यूब") || q.contains("yt")) && listOf("search", "सर्च", "dhundo", "ढूंढ", "खोजो", "par", "पे", "पर").any { it in q } -> {
+                val cleaned = raw.replace(Regex("(?i)\\b(hey )?ravan\\b"), "")
+                    .replace(Regex("(?i)\\b(youtube|you tube|yt|search|search karo|search kar|on youtube|youtube par|youtube pe)\\b"), "")
+                    .replace(Regex("(यूट्यूब|सर्च करो|सर्च|पर|पे|ढूंढो|खोजो)"), "")
+                    .trim()
+                val url = "https://www.youtube.com/results?search_query=" + Uri.encode(cleaned.ifBlank { raw })
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                val reply = "YouTube par search khol raha hoon."; speak(reply); done(reply)
+            }
             listOf("search", "google", "dhundo", "ढूंढ", "खोजो", "सर्च", "क्या है", "kya hai").any { it in q } -> {
                 val cleaned = raw.replace(Regex("(?i)\\b(hey )?ravan\\b"), "")
                     .replace(Regex("(?i)\\b(search karo|search kar|google par|google pe|dhundo)\\b"), "")
@@ -331,19 +355,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val reply = "Google par search khol raha hoon."; speak(reply); done(reply)
             }
             else -> {
-                // A general search is more useful than rejecting every unfamiliar phrase.
-                // Keep explicit restricted phone actions honest instead of pretending they ran.
-                val restrictedCall = listOf("call cut", "phone cut", "call end", "reject call", "receive call", "कॉल काट", "कॉल उठाओ", "कॉल रिजेक्ट").any { it in q }
-                if (restrictedCall) {
-                    val reply = "Call receive ya cut karna abhi RAVAN mein enabled nahi hai. Iske liye default Phone app role aur alag call-screen integration chahiye."
-                    speak(reply); done(reply)
-                } else {
-                    val cleaned = raw.replace(Regex("(?i)\\b(hey )?ravan\\b"), "").trim()
-                    val url = "https://www.google.com/search?q=" + Uri.encode(cleaned.ifBlank { raw })
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    val reply = "Is command ka direct action abhi set nahi hai, isliye maine Google par iska search khol diya."
-                    speak(reply); done(reply)
-                }
+                val reply = "Ye command abhi samajh nahi aayi. App kholo: YouTube kholo, Instagram kholo, WhatsApp kholo, Camera kholo. Volume badhao ya time batao. Search ke liye clearly bolo: Google par search karo."
+                speak(reply); done(reply)
             }
         }
     }
