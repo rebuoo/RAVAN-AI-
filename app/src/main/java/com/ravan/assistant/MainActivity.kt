@@ -101,10 +101,35 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
     var mode by remember { mutableStateOf("CAMERA") }
     var selectedLook by remember { mutableIntStateOf(0) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
-    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var message by remember { mutableStateOf("Ready • Original resolution preserved") }
     var lastPhoto by remember { mutableStateOf<Uri?>(null) }
 
+    DisposableEffect(hasPermission, previewView, lens, lifecycleOwner) {
+        var active = true
+        var boundProvider: ProcessCameraProvider? = null
+        val view = previewView
+        if (hasPermission && view != null) {
+            val future = ProcessCameraProvider.getInstance(context)
+            future.addListener({
+                if (!active) return@addListener
+                try {
+                    val provider = future.get()
+                    val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
+                    val photo = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setJpegQuality(95).build()
+                    provider.unbindAll()
+                    provider.bindToLifecycle(lifecycleOwner, CameraSelector.Builder().requireLensFacing(lens).build(), preview, photo)
+                    boundProvider = provider
+                    capture = photo
+                    message = "Camera ready"
+                } catch (e: Exception) {
+                    capture = null
+                    message = "Camera error: " + (e.localizedMessage ?: "Please restart app")
+                }
+            }, ContextCompat.getMainExecutor(context))
+        } else { capture = null }
+        onDispose { active = false; capture = null; boundProvider?.unbindAll() }
+    }
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFFE6B85C),
         background = Color(0xFF080A0E),
@@ -150,34 +175,9 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                             PreviewView(ctx).apply {
                                 scaleType = PreviewView.ScaleType.FILL_CENTER
                                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                            }
+                            }.also { previewView = it }
                         },
-                        update = { view ->
-                            val future = ProcessCameraProvider.getInstance(context)
-                            future.addListener({
-                                try {
-                                    val provider = future.get()
-                                    cameraProvider = provider
-                                    val preview = Preview.Builder().build().also {
-                                        it.setSurfaceProvider(view.surfaceProvider)
-                                    }
-                                    val photo = ImageCapture.Builder()
-                                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                                        .setJpegQuality(100)
-                                        .build()
-                                    provider.unbindAll()
-                                    provider.bindToLifecycle(
-                                        lifecycleOwner,
-                                        CameraSelector.Builder().requireLensFacing(lens).build(),
-                                        preview,
-                                        photo
-                                    )
-                                    capture = photo
-                                } catch (e: Exception) {
-                                    message = "Camera start nahi hua: ${e.localizedMessage ?: "unknown error"}"
-                                }
-                            }, ContextCompat.getMainExecutor(context))
-                        }
+                        update = { view -> if (previewView !== view) previewView = view }
                     )
                 } else {
                     Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -213,7 +213,9 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
+            Text("Selected look: " + looks[selectedLook].name + " • Filter applies when you capture", color = Color(0xFFE6B85C), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
             Text(message, color = Color(0xFFB9C1CF), fontSize = 10.sp, maxLines = 1)
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -225,8 +227,10 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                 Button(
                     onClick = {
                         val camera = capture
-                        if (camera == null) {
-                            message = "Camera is starting. Please wait."
+                        if (!hasPermission) {
+                            permissionLauncher.launch(Manifest.permission.CAMERA)
+                        } else if (camera == null) {
+                            message = "Camera is preparing. Wait until preview is ready."
                         } else {
                             message = "Capturing full-resolution photo…"
                             val temp = File(context.cacheDir, "ravan_${System.currentTimeMillis()}.jpg")
