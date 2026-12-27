@@ -42,6 +42,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -104,7 +111,7 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
         hasPermission = it
     }
     var lens by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
-    var mode by remember { mutableStateOf("CAMERA") }
+    var mode by remember { mutableStateOf("PHOTO") }
     var selectedLook by remember { mutableIntStateOf(0) }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
     var cameraInstance by remember { mutableStateOf<Camera?>(null) }
@@ -113,6 +120,11 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     var message by remember { mutableStateOf("Ready • Original resolution preserved") }
     var lastPhoto by remember { mutableStateOf<Uri?>(null) }
+    var lastThumbnail by remember { mutableStateOf<ImageBitmap?>(null) }
+    var isProcessing by remember { mutableStateOf(false) }
+    var zoomValue by remember { mutableFloatStateOf(1f) }
+    var showLooks by remember { mutableStateOf(false) }
+    var showExposure by remember { mutableStateOf(false) }
 
     DisposableEffect(hasPermission, previewView, lens, mode, lifecycleOwner) {
         var active = true
@@ -132,7 +144,7 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                             val extensions = extensionFuture.get()
                             val extensionMode = when (mode) {
                                 "PORTRAIT" -> ExtensionMode.BOKEH
-                                "NIGHT" -> ExtensionMode.NIGHT
+                                "NIGHT SIGHT" -> ExtensionMode.NIGHT
                                 else -> null
                             }
                             val extensionAvailable = extensionMode != null && extensions.isExtensionAvailable(baseSelector, extensionMode)
@@ -156,9 +168,9 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                             exposureValue = 0f
                             message = when {
                                 extensionAvailable && mode == "PORTRAIT" -> "Portrait bokeh ready"
-                                extensionAvailable && mode == "NIGHT" -> "Night mode active • hold steady"
+                                extensionAvailable && mode == "NIGHT SIGHT" -> "Night mode active • hold steady"
                                 mode == "PORTRAIT" -> "Portrait blur unsupported; normal camera active"
-                                mode == "NIGHT" -> "Night extension unavailable; quality capture active"
+                                mode == "NIGHT SIGHT" -> "Night extension unavailable; quality capture active"
                                 else -> "Camera ready • maximum quality mode"
                             }
                         } catch (e: Exception) {
@@ -175,58 +187,43 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
         onDispose { active = false; capture = null; cameraInstance = null; boundProvider?.unbindAll() }
     }
     MaterialTheme(colorScheme = darkColorScheme(
-        primary = Color(0xFFE6B85C),
-        background = Color(0xFF080A0E),
-        surface = Color(0xFF151922)
+        primary = Color(0xFFC9CBEF),
+        background = Color.Black,
+        surface = Color(0xFF1D1D1F)
     )) {
         Column(
-            Modifier.fillMaxSize().background(Color(0xFF080A0E)).padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("RAVAN AI", color = Color(0xFFE6B85C), fontSize = 25.sp, fontWeight = FontWeight.Black)
-                    Text("NATURAL PRO CAMERA", color = Color.LightGray, fontSize = 10.sp, letterSpacing = 2.sp)
-                }
-                Text("●  MAX QUALITY", color = Color(0xFFB8D8C0), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            // Top camera controls
+            Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("❀", color = Color.White, fontSize = 24.sp, modifier = Modifier.clickable { showLooks = !showLooks }.padding(horizontal = 10.dp))
+                Text("12MP", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF202024)).clickable { showExposure = !showExposure }.padding(horizontal = 8.dp, vertical = 5.dp))
+                Spacer(Modifier.weight(1f))
+                Text(if (torchOn) "⚡ ON" else "⚡", color = Color.White, fontSize = 19.sp,
+                    modifier = Modifier.clickable {
+                        val next = !torchOn
+                        cameraInstance?.cameraControl?.enableTorch(next)
+                        torchOn = next
+                    }.padding(horizontal = 12.dp))
+                Text("⋮", color = Color.White, fontSize = 24.sp, modifier = Modifier.clickable { showExposure = !showExposure }.padding(horizontal = 8.dp))
             }
 
-            Spacer(Modifier.height(12.dp))
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF1B202A)).padding(4.dp)
-            ) {
-                listOf("CAMERA", "PORTRAIT", "NIGHT").forEach { item ->
-                    Box(
-                        Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                            .background(if (mode == item) Color(0xFFE6B85C) else Color.Transparent)
-                            .clickable { mode = item }.padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(item, color = if (mode == item) Color.Black else Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-            Box(
-                Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFF171C25))
-            ) {
+            // Full-height live viewfinder with camera grid
+            Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF050507))) {
                 if (hasPermission) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
                             PreviewView(ctx).apply {
                                 scaleType = PreviewView.ScaleType.FILL_CENTER
-                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                             }.also { previewView = it }
                         },
                         update = { view ->
                             if (previewView !== view) previewView = view
-                            val matrix = makeLookMatrix(looks[selectedLook])
-                            view.setLayerType(View.LAYER_TYPE_HARDWARE, Paint().apply {
-                                colorFilter = ColorMatrixColorFilter(matrix)
-                            })
+                            view.setLayerType(View.LAYER_TYPE_NONE, null)
                         }
                     )
                 } else {
@@ -235,143 +232,166 @@ private fun RavanCameraApp(cameraExecutor: ExecutorService) {
                         Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) { Text("Allow Camera") }
                     }
                 }
-                Text(
-                    when (mode) { "PORTRAIT" -> "PORTRAIT • device-supported background blur"; "NIGHT" -> "NIGHT • keep phone steady"; else -> "LIVE CAMERA PREVIEW" },
-                    Modifier.align(Alignment.BottomCenter).padding(12.dp)
-                        .clip(RoundedCornerShape(30.dp)).background(Color(0x99000000)).padding(horizontal = 14.dp, vertical = 7.dp),
-                    color = Color.White, fontSize = 10.sp, letterSpacing = 1.sp
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("PRO FILTERS", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Text("10 LOOKS", color = Color(0xFFE6B85C), fontSize = 10.sp)
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                looks.forEachIndexed { index, look ->
-                    Column(
-                        Modifier.clip(RoundedCornerShape(13.dp))
-                            .background(if (selectedLook == index) Color(0xFF4A3B20) else Color(0xFF1A202B))
-                            .border(if (selectedLook == index) 1.dp else 0.dp, Color(0xFFE6B85C), RoundedCornerShape(13.dp))
-                            .clickable { selectedLook = index }.padding(horizontal = 13.dp, vertical = 9.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(look.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                Canvas(Modifier.fillMaxSize()) {
+                    val thirdW = size.width / 3f
+                    val thirdH = size.height / 3f
+                    val lineColor = Color.White.copy(alpha = 0.38f)
+                    drawLine(lineColor, Offset(thirdW, 0f), Offset(thirdW, size.height), 1.dp.toPx())
+                    drawLine(lineColor, Offset(thirdW * 2f, 0f), Offset(thirdW * 2f, size.height), 1.dp.toPx())
+                    drawLine(lineColor, Offset(0f, thirdH), Offset(size.width, thirdH), 1.dp.toPx())
+                    drawLine(lineColor, Offset(0f, thirdH * 2f), Offset(size.width, thirdH * 2f), 1.dp.toPx())
                 }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            Text("Selected look: " + looks[selectedLook].name + " • applied to saved photo", color = Color(0xFFE6B85C), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("PHOTO BRIGHTNESS", color = Color.LightGray, fontSize = 10.sp)
-                Spacer(Modifier.width(10.dp))
-                Slider(value = exposureValue, onValueChange = { value ->
-                    exposureValue = value
-                    val state = cameraInstance?.cameraInfo?.exposureState
-                    if (state != null) {
-                        val index = value.toInt().coerceIn(state.exposureCompensationRange.lower, state.exposureCompensationRange.upper)
-                        cameraInstance?.cameraControl?.setExposureCompensationIndex(index)
-                    }
-                }, valueRange = -2f..2f, modifier = Modifier.weight(1f))
-                Text(String.format(Locale.US, "%.0f", exposureValue), color = Color(0xFFE6B85C), fontSize = 11.sp)
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(message, color = Color(0xFFB9C1CF), fontSize = 10.sp, maxLines = 1)
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                OutlinedButton(
-                    onClick = {
-                        val next = !torchOn
-                        cameraInstance?.cameraControl?.enableTorch(next)
-                        torchOn = next
-                    },
-                    shape = CircleShape
-                ) { Text(if (torchOn) "⚡ ON" else "⚡", fontSize = 14.sp) }
-
-                OutlinedButton(
-                    onClick = { lens = if (lens == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK },
-                    shape = CircleShape
-                ) { Text("↻", fontSize = 20.sp) }
-
-                Button(
-                    onClick = {
-                        val camera = capture
-                        if (!hasPermission) {
-                            permissionLauncher.launch(Manifest.permission.CAMERA)
-                        } else if (camera == null) {
-                            message = "Camera is preparing. Wait until preview is ready."
-                        } else {
-                            message = "Capturing full-resolution photo…"
-                            val temp = File(context.cacheDir, "ravan_${System.currentTimeMillis()}.jpg")
-                            val options = ImageCapture.OutputFileOptions.Builder(temp).build()
-                            val chosenLook = looks[selectedLook]
-                            camera.takePicture(options, cameraExecutor, object : ImageCapture.OnImageSavedCallback {
-                                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                    try {
-                                        val original = if (selectedLook == 0) null else BitmapFactory.decodeFile(temp.absolutePath)
-                                            ?: if (selectedLook == 0) null else throw IllegalStateException("Photo decode failed")
-                                        val result = if (selectedLook == 0) null else applyLook(original!!, chosenLook)
-                                        val values = ContentValues().apply {
-                                            put(MediaStore.Images.Media.DISPLAY_NAME, "RAVAN_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.jpg")
-                                            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                                            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RAVAN AI")
-                                        }
-                                        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                                            ?: throw IllegalStateException("Gallery save failed")
-                                        context.contentResolver.openOutputStream(uri)?.use { stream ->
-                                            if (result == null) {
-                                                temp.inputStream().use { input -> input.copyTo(stream) }
-                                            } else {
-                                                result.compress(Bitmap.CompressFormat.JPEG, 100, stream)
-                                            }
-                                        } ?: throw IllegalStateException("Could not write photo")
-                                        original?.recycle()
-                                        result?.recycle()
-                                        temp.delete()
-                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                            lastPhoto = uri
-                                            message = "Saved in Gallery • Pictures/RAVAN AI"
-                                        }
-                                    } catch (e: Exception) {
-                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                            message = "Photo save error: ${e.localizedMessage ?: "unknown"}"
-                                        }
-                                    }
-                                }
-                                override fun onError(exception: ImageCaptureException) {
-                                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                        message = "Capture failed: ${exception.message}"
-                                    }
-                                }
-                            })
-                        }
-                    },
-                    modifier = Modifier.size(74.dp),
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE6B85C))
-                ) {
-                    Box(Modifier.size(52.dp).border(3.dp, Color.Black, CircleShape).padding(4.dp).background(Color.White, CircleShape))
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        lastPhoto?.let { uri ->
-                            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                                setDataAndType(uri, "image/*")
-                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(String.format(Locale.US, "%.1fx", zoomValue), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Slider(
+                        value = zoomValue,
+                        onValueChange = { value ->
+                            zoomValue = value
+                            cameraInstance?.cameraInfo?.zoomState?.value?.let { state ->
+                                cameraInstance?.cameraControl?.setZoomRatio(value.coerceIn(state.minZoomRatio, state.maxZoomRatio))
                             }
-                            context.startActivity(intent)
-                        } ?: run { message = "Pehle ek photo click karo." }
-                    },
-                    shape = CircleShape
-                ) { Text("▣", fontSize = 19.sp) }
+                        },
+                        valueRange = 1f..5f,
+                        modifier = Modifier.fillMaxWidth(0.86f),
+                        colors = SliderDefaults.colors(thumbColor = Color(0xFFC9CBEF), activeTrackColor = Color(0xFFC9CBEF), inactiveTrackColor = Color.White.copy(alpha = 0.35f))
+                    )
+                }
+                if (isProcessing) {
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.56f)), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = Color(0xFFC9CBEF), strokeWidth = 4.dp)
+                            Spacer(Modifier.height(12.dp))
+                            Text("Processing photo…", color = Color.White, fontSize = 14.sp)
+                        }
+                    }
+                }
             }
-            Spacer(Modifier.height(4.dp))
-            Text("Natural enhancement • Full-size JPEG • No fake detail generation", color = Color(0xFF737D8E), fontSize = 9.sp)
+
+            // Exposure control appears only when requested from the top bar
+            if (showExposure) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("EV", color = Color.White, fontSize = 12.sp)
+                    Slider(value = exposureValue, onValueChange = { value ->
+                        exposureValue = value
+                        val state = cameraInstance?.cameraInfo?.exposureState
+                        if (state != null) {
+                            val step = state.exposureCompensationStep.toFloat()
+                            val index = if (step > 0f) (value / step).toInt() else 0
+                            cameraInstance?.cameraControl?.setExposureCompensationIndex(index.coerceIn(state.exposureCompensationRange.lower, state.exposureCompensationRange.upper))
+                        }
+                    }, valueRange = -2f..2f, modifier = Modifier.weight(1f))
+                    Text(String.format(Locale.US, "%.1f", exposureValue), color = Color.White, fontSize = 12.sp)
+                }
+            }
+            if (showLooks) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    looks.forEachIndexed { index, look ->
+                        Text(look.name, color = if (selectedLook == index) Color.Black else Color.White, fontSize = 11.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(if (selectedLook == index) Color(0xFFC9CBEF) else Color(0xFF242428))
+                                .clickable { selectedLook = index }.padding(horizontal = 13.dp, vertical = 9.dp))
+                    }
+                }
+            }
+
+            // Shutter and gallery strip
+            Row(Modifier.fillMaxWidth().height(104.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+                Box(Modifier.size(66.dp).clip(CircleShape).border(2.dp, Color.White, CircleShape).clickable {
+                    lastPhoto?.let { uri ->
+                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "image/*")
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(intent)
+                    } ?: run { message = "Take a photo first." }
+                }, contentAlignment = Alignment.Center) {
+                    if (lastThumbnail != null) Image(lastThumbnail!!, contentDescription = "Last photo", modifier = Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+                    else Text("▧", color = Color.White, fontSize = 25.sp)
+                }
+                Box(
+                    Modifier.size(82.dp).border(4.dp, Color.White, CircleShape).padding(7.dp)
+                        .clip(CircleShape).background(Color.White).clickable(enabled = !isProcessing) {
+                            val camera = capture
+                            if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
+                            else if (camera == null) message = "Camera is starting. Please wait."
+                            else {
+                                message = "Capturing full-resolution photo…"
+                                isProcessing = true
+                                val temp = File(context.cacheDir, "ravan_${System.currentTimeMillis()}.jpg")
+                                val options = ImageCapture.OutputFileOptions.Builder(temp).build()
+                                val chosenLook = looks[selectedLook]
+                                camera.takePicture(options, cameraExecutor, object : ImageCapture.OnImageSavedCallback {
+                                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                                        try {
+                                            val source = if (selectedLook == 0) null else BitmapFactory.decodeFile(temp.absolutePath)
+                                            val graded = if (source == null) null else applyLook(source, chosenLook)
+                                            val values = ContentValues().apply {
+                                                put(MediaStore.Images.Media.DISPLAY_NAME, "RAVAN_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.jpg")
+                                                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                                                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/RAVAN AI")
+                                            }
+                                            val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                                                ?: throw IllegalStateException("Gallery save failed")
+                                            context.contentResolver.openOutputStream(uri)?.use { stream ->
+                                                if (graded == null) temp.inputStream().use { it.copyTo(stream) }
+                                                else graded.compress(Bitmap.CompressFormat.JPEG, 98, stream)
+                                            } ?: throw IllegalStateException("Photo write failed")
+                                            source?.recycle()
+                                            graded?.recycle()
+                                            val thumb = BitmapFactory.decodeFile(temp.absolutePath)?.asImageBitmap()
+                                            temp.delete()
+                                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                                lastPhoto = uri
+                                                lastThumbnail = thumb
+                                                isProcessing = false
+                                                message = "Saved • Pictures/RAVAN AI"
+                                            }
+                                        } catch (e: Exception) {
+                                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                                isProcessing = false
+                                                message = "Save failed: ${e.localizedMessage ?: "unknown"}"
+                                            }
+                                        }
+                                    }
+                                    override fun onError(exception: ImageCaptureException) {
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                            isProcessing = false
+                                            message = "Capture failed: ${exception.message}"
+                                        }
+                                    }
+                                })
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(Modifier.fillMaxSize().border(2.dp, Color.Black, CircleShape).padding(2.dp).background(Color.White, CircleShape))
+                }
+                Box(Modifier.size(66.dp).clip(CircleShape).border(2.dp, Color.White, CircleShape).clickable {
+                    lens = if (lens == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+                    zoomValue = 1f
+                }, contentAlignment = Alignment.Center) {
+                    Text("⟳", color = Color.White, fontSize = 34.sp)
+                }
+            }
+
+            // Camera modes like the reference screenshot
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).height(54.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                listOf("EXPOSURE", "PORTRAIT", "PHOTO", "NIGHT SIGHT").forEach { item ->
+                    Text(item, color = if (mode == item) Color(0xFF11111A) else Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp).clip(RoundedCornerShape(30.dp))
+                            .background(if (mode == item) Color(0xFFC9CBEF) else Color.Transparent)
+                            .clickable { mode = item; if (item == "EXPOSURE") showExposure = true }.padding(horizontal = 15.dp, vertical = 9.dp))
+                }
+            }
+
+            Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("⚙", color = Color.White, fontSize = 26.sp, modifier = Modifier.clip(CircleShape).background(Color(0xFF202024)).clickable { showExposure = !showExposure }.padding(12.dp))
+                Row(Modifier.clip(RoundedCornerShape(30.dp)).background(Color(0xFF202024)).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("📷", color = Color(0xFF11111A), fontSize = 19.sp, modifier = Modifier.clip(CircleShape).background(Color(0xFFC9CBEF)).padding(horizontal = 16.dp, vertical = 10.dp))
+                    Text("▣", color = Color.White, fontSize = 19.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).clickable { message = "Video mode is not enabled in this build." })
+                }
+                Text("☷", color = Color.White, fontSize = 25.sp, modifier = Modifier.clip(CircleShape).background(Color(0xFF202024)).clickable { showLooks = !showLooks }.padding(12.dp))
+            }
+            Text(message, color = Color(0xFF9B9BA5), fontSize = 10.sp, maxLines = 1, modifier = Modifier.padding(top = 3.dp))
         }
     }
 }
