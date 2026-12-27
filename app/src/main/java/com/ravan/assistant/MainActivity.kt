@@ -171,7 +171,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             .trim()
 
         when {
-            listOf("time", "समय", "कितने बजे", "kitne baje", "वक्त").any { it in q } -> {
+            // Handle common Hindi, Hinglish and English variations before falling back.
+            listOf("normal mode", "ringer on", "silent off", "silent hatao", "silent band", "रिंगर चालू", "साइलेंट बंद", "साइलेंट हटाओ").any { it in q } -> {
+                val audio = getSystemService(AUDIO_SERVICE) as AudioManager
+                try {
+                    audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
+                    val reply = "Ringer normal mode mein kar diya."; speak(reply); done(reply)
+                } catch (_: SecurityException) {
+                    val reply = "Ringer mode change nahi ho saka. Phone settings check karo."; speak(reply); done(reply)
+                }
+            }
+            listOf("time", "समय", "कितने बजे", "kitne baje", "वक्त", "समय बताओ", "time batao", "घड़ी").any { it in q } -> {
                 val reply = "Abhi " + SimpleDateFormat("hh:mm a", Locale("en", "IN")).format(Date()) + " baj rahe hain."
                 speak(reply); done(reply)
             }
@@ -179,13 +189,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val reply = "Aaj " + SimpleDateFormat("EEEE, dd MMMM yyyy", Locale("hi", "IN")).format(Date()) + " hai."
                 speak(reply); done(reply)
             }
-            listOf("youtube", "यूट्यूब", "यू ट्यूब").any { it in q } -> {
+            listOf("youtube", "यूट्यूब", "यू ट्यूब", "you tube", "yt", "यूट्यूब चलाओ").any { it in q } -> {
                 openApp("com.google.android.youtube", "YouTube", "https://www.youtube.com", done)
             }
-            listOf("whatsapp", "व्हाट्सएप", "व्हाट्स अप").any { it in q } -> {
+            listOf("whatsapp", "व्हाट्सएप", "व्हाट्स अप", "व्हाट्सऐप", "वाट्सएप").any { it in q } -> {
                 openApp("com.whatsapp", "WhatsApp", "https://web.whatsapp.com", done)
             }
-            (q.contains("instagram") || q.contains("इंस्टाग्राम") || q.contains("reel")) && (q.contains("scroll") || q.contains("स्क्रॉल") || q.contains("नीचे")) -> {
+            (q.contains("instagram") || q.contains("इंस्टाग्राम") || q.contains("insta") || q.contains("इंस्टा") || q.contains("reel") || q.contains("रील")) && (q.contains("scroll") || q.contains("स्क्रॉल") || q.contains("नीचे")) -> {
                 val service = RavanAccessibilityService.active
                 if (service == null) {
                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -207,7 +217,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     speak(reply); done(reply)
                 }
             }
-            listOf("instagram", "इंस्टाग्राम").any { it in q } -> {
+            listOf("instagram", "इंस्टाग्राम", "insta", "इंस्टा").any { it in q } -> {
                 openApp("com.instagram.android", "Instagram", "https://www.instagram.com", done)
             }
             listOf("chrome", "क्रोम", "browser", "ब्राउज़र").any { it in q } -> {
@@ -219,17 +229,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             listOf("gmail", "जीमेल", "email", "ईमेल").any { it in q } -> {
                 openApp("com.google.android.gm", "Gmail", "https://mail.google.com", done)
             }
-            listOf("volume up", "increase volume", "आवाज बढ़ा", "वॉल्यूम बढ़ा", "volume badhao", "awaaz badhao").any { it in q } -> {
+            listOf("volume up", "increase volume", "आवाज बढ़ा", "आवाज़ बढ़ा", "आवाज तेज", "आवाज़ तेज", "वॉल्यूम बढ़ा", "volume badhao", "awaaz badhao", "volume tez", "sound up", "तेज कर").any { it in q } -> {
                 val audio = getSystemService(AUDIO_SERVICE) as AudioManager
                 audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
                 val reply = "Volume badha diya."; speak(reply); done(reply)
             }
-            listOf("volume down", "decrease volume", "आवाज कम", "वॉल्यूम कम", "volume kam", "awaaz kam").any { it in q } -> {
+            listOf("volume down", "decrease volume", "आवाज कम", "आवाज़ कम", "धीमा कर", "वॉल्यूम कम", "volume kam", "awaaz kam", "sound down", "कम कर").any { it in q } -> {
                 val audio = getSystemService(AUDIO_SERVICE) as AudioManager
                 audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
                 val reply = "Volume kam kar diya."; speak(reply); done(reply)
             }
-            listOf("mute", "silent", "फोन साइलेंट", "मोबाइल साइलेंट", "phone silent", "silent mode").any { it in q } -> {
+            listOf("mute", "silent", "फोन साइलेंट", "मोबाइल साइलेंट", "phone silent", "silent mode", "साइलेंट करो", "चुप करो", "ringer silent").any { it in q } -> {
                 val audio = getSystemService(AUDIO_SERVICE) as AudioManager
                 if (android.os.Build.VERSION.SDK_INT >= 23 && !(getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager).isNotificationPolicyAccessGranted) {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
@@ -244,11 +254,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         speak(reply); done(reply)
                     }
                 }
-            }
-            listOf("normal mode", "ringer on", "silent off", "रिंगर चालू", "साइलेंट बंद").any { it in q } -> {
-                val audio = getSystemService(AUDIO_SERVICE) as AudioManager
-                audio.ringerMode = AudioManager.RINGER_MODE_NORMAL
-                val reply = "Ringer normal mode mein kar diya."; speak(reply); done(reply)
             }
             Regex("(?i)(send|message|sms|मैसेज|संदेश)").containsMatchIn(raw) -> {
                 val nameMatch = Regex("(?i)(?:to|ko)\\s+(.+?)\\s+(?:say|bolo|message|कि|कहो)\\s+(.+)$").find(raw)
@@ -326,8 +331,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val reply = "Google par search khol raha hoon."; speak(reply); done(reply)
             }
             else -> {
-                val reply = "Ye command abhi supported nahi hai. YouTube kholo, WhatsApp kholo, Instagram kholo, camera kholo, time batao ya Google par search bolo."
-                speak(reply); done(reply)
+                // A general search is more useful than rejecting every unfamiliar phrase.
+                // Keep explicit restricted phone actions honest instead of pretending they ran.
+                val restrictedCall = listOf("call cut", "phone cut", "call end", "reject call", "receive call", "कॉल काट", "कॉल उठाओ", "कॉल रिजेक्ट").any { it in q }
+                if (restrictedCall) {
+                    val reply = "Call receive ya cut karna abhi RAVAN mein enabled nahi hai. Iske liye default Phone app role aur alag call-screen integration chahiye."
+                    speak(reply); done(reply)
+                } else {
+                    val cleaned = raw.replace(Regex("(?i)\\b(hey )?ravan\\b"), "").trim()
+                    val url = "https://www.google.com/search?q=" + Uri.encode(cleaned.ifBlank { raw })
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    val reply = "Is command ka direct action abhi set nahi hai, isliye maine Google par iska search khol diya."
+                    speak(reply); done(reply)
+                }
             }
         }
     }
@@ -366,7 +382,7 @@ private fun RavanScreen(
             OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow Notifications") }
             Text("Permissions are requested only when a feature needs them. RAVAN does not bypass phone permissions.", color = Color.LightGray, fontSize = 11.sp)
             OutlinedButton(onClick = onEnroll, modifier = Modifier.fillMaxWidth()) { Text("Voice Setup / Enrollment") }
-            Text("RAVAN • Early access build 0.2.0", color = Color.Gray, fontSize = 11.sp)
+            Text("RAVAN • Early access build 0.4.0", color = Color.Gray, fontSize = 11.sp)
         }
     }
 }
