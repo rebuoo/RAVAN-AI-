@@ -231,7 +231,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             listOf("mute", "silent", "फोन साइलेंट", "मोबाइल साइलेंट", "phone silent", "silent mode").any { it in q } -> {
                 val audio = getSystemService(AUDIO_SERVICE) as AudioManager
-                if (android.os.Build.VERSION.SDK_INT >= 23 && !notificationManager.isNotificationPolicyAccessGranted) {
+                if (android.os.Build.VERSION.SDK_INT >= 23 && !(getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager).isNotificationPolicyAccessGranted) {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
                     val reply = "Silent mode ke liye Do Not Disturb access allow karo, phir command dobara bolo."
                     speak(reply); done(reply)
