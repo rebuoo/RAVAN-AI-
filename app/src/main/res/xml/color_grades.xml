@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<grades>
+    <look name="Natural" saturation="1.00" contrast="1.00" red="0" green="0" blue="0"/>
+    <look name="iPhone" saturation="1.16" contrast="1.08" red="2" green="1" blue="2"/>
+    <look name="Portrait Glow" saturation="1.10" contrast="1.07" red="4" green="2" blue="0"/>
+    <look name="Cinema" saturation="1.18" contrast="1.14" red="1" green="0" blue="4"/>
+    <look name="Teal Film" saturation="1.12" contrast="1.12" red="-2" green="2" blue="6"/>
+    <look name="Golden Hour" saturation="1.18" contrast="1.10" red="7" green="3" blue="-3"/>
+    <look name="Night Clean" saturation="1.12" contrast="1.10" red="3" green="3" blue="6"/>
+    <look name="Emerald Auto" saturation="1.20" contrast="1.12" red="-2" green="5" blue="1"/>
+    <look name="Moody" saturation="1.08" contrast="1.18" red="0" green="0" blue="3"/>
+    <look name="Vivid" saturation="1.28" contrast="1.12" red="2" green="1" blue="0"/>
+</grades>
