@@ -362,10 +362,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             listOf("youtube", "यूट्यूब", "यू ट्यूब", "you tube", "yt", "यूट्यूब चलाओ").any { it in q } -> {
                 openApp("com.google.android.youtube", "YouTube", "https://www.youtube.com", done)
             }
-            listOf("search", "google par", "google pe", "dhundo", "ढूंढो", "खोजो", "सर्च", "गूगल पर", "गूगल पे").any { it in q } -> {
+            listOf("search", "google par", "google pe", "google me", "google mein", "dhundo", "dhoondo", "khojo", "ढूंढो", "ढूंढ", "खोजो", "सर्च", "गूगल पर", "गूगल पे", "गूगल में", "गूगल मे").any { it in q } -> {
                 val cleaned = raw.replace(Regex("(?i)\\b(hey )?ravan\\b"), "")
-                    .replace(Regex("(?i)\\b(search karo|search kar|google par|google pe|dhundo)\\b"), "")
-                    .replace(Regex("(सर्च करो|गूगल पर|गूगल पे|ढूंढो|खोजो)"), "")
+                    .replace(Regex("(?i)\\b(please|plz|bolo|bol|google par|google pe|google me|google mein|search karo|search kar|search|dhundo|dhoondo|khojo)\\b"), "")
+                    .replace(Regex("(बोलो|बताओ|गूगल पर|गूगल पे|गूगल में|गूगल मे|सर्च करो|सर्च|ढूंढो|ढूंढ|खोजो)"), "")
                     .trim()
                 val url = "https://www.google.com/search?q=" + Uri.encode(cleaned.ifBlank { raw })
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -412,7 +412,7 @@ private fun RavanScreen(
             OutlinedButton(onClick = onNotifications, modifier = Modifier.fillMaxWidth()) { Text("Allow Notifications") }
             Text("Permissions are requested only when a feature needs them. RAVAN does not bypass phone permissions.", color = Color.LightGray, fontSize = 11.sp)
             OutlinedButton(onClick = onEnroll, modifier = Modifier.fillMaxWidth()) { Text("Voice Setup / Enrollment") }
-            Text("RAVAN • Early access build 0.4.0", color = Color.Gray, fontSize = 11.sp)
+            Text("RAVAN • Version 0.7.0", color = Color.Gray, fontSize = 11.sp)
         }
     }
 }
