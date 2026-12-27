@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#080b12">
+<title>RAVAN AI — Official Download</title>
+<meta name="description" content="Download RAVAN AI Android assistant from its official website.">
+<style>
+:root{color-scheme:dark;--bg:#080b12;--panel:#111827;--line:#263247;--muted:#9aa8bd;--cyan:#67e8f9;--violet:#a78bfa}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 0%,#17233b 0,transparent 55%),var(--bg);color:#f8fafc;font:16px/1.6 system-ui,Segoe UI,Arial;display:grid;place-items:center;padding:24px}
+main{width:min(100%,760px);text-align:center}.orb{width:100px;height:100px;margin:0 auto 22px;border-radius:30px;display:grid;place-items:center;font-size:46px;font-weight:900;background:linear-gradient(145deg,#172b42,#111827);border:1px solid #456078;box-shadow:0 0 55px #67e8f933;color:var(--cyan)}
+.tag{color:var(--cyan);letter-spacing:.22em;font-size:12px;font-weight:800}h1{font-size:clamp(42px,9vw,72px);line-height:1;margin:14px 0}h1 span{color:var(--cyan)}p{color:var(--muted);max-width:570px;margin:14px auto}
+.panel{margin:34px auto 18px;padding:28px;border:1px solid var(--line);border-radius:24px;background:linear-gradient(145deg,#151e2d,#0d1420);max-width:560px}
+.download{display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:16px 28px;border-radius:14px;background:linear-gradient(100deg,#67e8f9,#a78bfa);color:#07111d;text-decoration:none;font-weight:900;font-size:17px;box-shadow:0 12px 35px #67e8f922}
+.download.disabled{opacity:.5;pointer-events:none}.small{font-size:13px}.features{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:22px 0}.feature{border:1px solid var(--line);border-radius:16px;padding:16px;background:#0d1420}.feature b{display:block;color:#e2e8f0}.feature span{font-size:13px;color:var(--muted)}footer{margin-top:28px;color:#64748b;font-size:12px}
+@media(max-width:520px){.features{grid-template-columns:1fr}.panel{padding:22px}}
+</style>
+</head>
+<body><main>
+<div class="orb">R</div><div class="tag">YOUR PERSONAL AI ASSISTANT</div>
+<h1>RAVAN <span>AI</span></h1>
+<p>A voice-first Android assistant designed for quick actions, spoken conversations and a clean floating interface.</p>
+<section class="panel">
+<div class="tag">ANDROID APP</div><h2>Get RAVAN</h2>
+<p id="status">The first installable build is being prepared. The download button will activate when an official APK release is published.</p>
+<a id="download" class="download disabled" href="#" aria-disabled="true">↓ &nbsp; APK NOT AVAILABLE YET</a>
+<p class="small">Android installation may ask you to allow installs from your browser. Only install APKs published on this official page.</p>
+</section>
+<div class="features">
+<div class="feature"><b>Voice control</b><span>Speak naturally to interact</span></div>
+<div class="feature"><b>Quick actions</b><span>Open supported phone features</span></div>
+<div class="feature"><b>Floating bubble</b><span>Reach RAVAN from your screen</span></div>
+</div>
+<footer>© 2026 RAVAN AI · Official download page · Build status and features may change.</footer>
+</main>
+<script>
+fetch('https://api.github.com/repos/rebuoo/RAVAN-AI-/releases/latest')
+.then(r=>{if(!r.ok)throw new Error('No release');return r.json()})
+.then(release=>{
+ const asset=release.assets.find(a=>a.name==='RAVAN.apk')||release.assets.find(a=>a.name.toLowerCase().endsWith('.apk'));
+ if(!asset)throw new Error('APK asset missing');
+ const link=document.getElementById('download');link.href=asset.browser_download_url;link.classList.remove('disabled');link.removeAttribute('aria-disabled');link.textContent='↓  DOWNLOAD APK';
+ document.getElementById('status').textContent='Latest version: '+release.tag_name+' · '+(asset.size/1048576).toFixed(1)+' MB';
+}).catch(()=>{});
+</script></body></html>
